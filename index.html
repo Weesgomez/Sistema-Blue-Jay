@@ -273,6 +273,9 @@
   #view-estoque{position:fixed; top:0; left:0; right:0; bottom:0;}
   body.app-unlocked #view-estoque{top:46px;}
   #view-estoque iframe{width:100%; height:100%; border:0; display:block; background:#08090c;}
+  #view-ficha{position:fixed; top:0; left:0; right:0; bottom:0;}
+  body.app-unlocked #view-ficha{top:46px;}
+  #view-ficha iframe{width:100%; height:100%; border:0; display:block; background:#0b1122;}
 </style>
 </head>
 <body>
@@ -282,6 +285,7 @@
   <button type="button" class="app-switch-btn" data-view="entregas">🚚 Entrega Direta e Flex</button>
   <button type="button" class="app-switch-btn" data-view="sublimacao">👕 Débitos Sublimação Afonso</button>
   <button type="button" class="app-switch-btn" data-view="estoque">📦 Controle de Estoque</button>
+  <button type="button" class="app-switch-btn" data-view="ficha">🧾 Ficha de Produção</button>
 </div>
 
 <div id="view-debitos">
@@ -3595,6 +3599,9 @@ updateFloatingScrollbar();
 </html>
 </script>
 
+<div id="view-ficha" style="display:none;">
+  <iframe id="ficha-iframe" title="Ficha de Produção" allow="clipboard-write"></iframe>
+</div>
 <div id="view-estoque" style="display:none;">
   <iframe id="estoque-iframe" title="Controle de Estoque"></iframe>
 </div>
@@ -6193,6 +6200,9 @@ updateFloatingScrollbar();
     var viewEntregas = document.getElementById('view-entregas');
     var viewSublimacao = document.getElementById('view-sublimacao');
     var viewEstoque = document.getElementById('view-estoque');
+    var viewFicha = document.getElementById('view-ficha');
+    var fichaIframe = document.getElementById('ficha-iframe');
+    var fichaLoaded = false;
     var iframe = document.getElementById('entregas-iframe');
     var subIframe = document.getElementById('sublimacao-iframe');
     var estIframe = document.getElementById('estoque-iframe');
@@ -6206,6 +6216,7 @@ updateFloatingScrollbar();
       viewEntregas.style.display = 'none';
       viewSublimacao.style.display = 'none';
       viewEstoque.style.display = 'none';
+      viewFicha.style.display = 'none';
     }
 
     var LAST_TAB_KEY = 'sbj_active_tab';
@@ -6237,6 +6248,12 @@ updateFloatingScrollbar();
           var estRaw = (estSrcEl.textContent || '').replace(/<\\\/script/gi, '</script');
           estIframe.srcdoc = estRaw;
           estIframeLoaded = true;
+        }
+      } else if(view === 'ficha'){
+        viewFicha.style.display = 'block';
+        if(!fichaLoaded){
+          fichaIframe.src = 'https://weesgomez.github.io/ficha-inteligente/';
+          fichaLoaded = true;
         }
       } else {
         viewDebitos.style.display = '';
