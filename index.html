@@ -632,7 +632,8 @@
   thead th:hover{color:var(--navy);}
   thead th .arrow{opacity:.35; font-size:10px; margin-left:3px;}
   tbody td{padding:9px 10px; border-bottom:1px solid var(--border); white-space:nowrap; color:var(--ink);}
-  /* Colunas fixas à esquerda (checkbox + Loja + Código do pedido) — ficam visíveis
+    .cell-input.dup-err{outline:2px solid #f43f5e !important; background:rgba(244,63,94,.14) !important;}
+/* Colunas fixas à esquerda (checkbox + Loja + Código do pedido) — ficam visíveis
      mesmo rolando a tabela pros lados, pra nunca perder de vista qual pedido é. */
   thead th:nth-child(1), tbody td:nth-child(1){ width:34px; }
   thead th:nth-child(2), tbody td:nth-child(2){ width:112px; }
@@ -1010,6 +1011,7 @@ document.getElementById('tbody').addEventListener('input', (e)=>{
   const field = el.dataset.field, row = +el.dataset.row;
   if(field==='codigo' || field==='codigo_rastreio'){
     DATA[row][field] = el.value.trim() === '' ? 'N/D' : el.value.trim();
+    if(field==='codigo'){ const k=el.value.trim().toUpperCase(); el.classList.toggle('dup-err', !!k && DATA.some((x,i)=> i!==row && String(x.codigo||'').trim().toUpperCase()===k)); }
   } else if(field==='motivo_descricao'){
     DATA[row].motivo_descricao = el.value;
   } else if(field==='data'){
@@ -1038,6 +1040,24 @@ document.getElementById('tbody').addEventListener('focusin', (e)=>{
 // element the user is interacting with (loses the keystroke). Sorting/search
 // still fully re-render, just never as a side-effect of editing a cell.
 
+// ---------- Bloqueio de código de pedido repetido ----------
+function dupWarn(msg){ let b=document.getElementById('dupWarn'); if(!b){ b=document.createElement('div'); b.id='dupWarn'; b.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#f43f5e;color:#fff;padding:12px 18px;border-radius:12px;font-weight:700;font-size:14px;z-index:9999;box-shadow:0 10px 30px rgba(0,0,0,.4);max-width:90vw;text-align:center'; document.body.appendChild(b); } b.textContent=msg; b.style.display='block'; clearTimeout(b._t); b._t=setTimeout(()=>{ b.style.display='none'; },7000); }
+document.getElementById('tbody').addEventListener('focusin', (e)=>{ const el=e.target.closest('.cell-input[data-field="codigo"]'); if(el) el.dataset.prev = el.value; });
+document.getElementById('tbody').addEventListener('change', (e)=>{
+  const el = e.target.closest('.cell-input[data-field="codigo"]');
+  if(!el) return;
+  const row = +el.dataset.row; const k = el.value.trim().toUpperCase();
+  if(!k){ el.classList.remove('dup-err'); return; }
+  const other = DATA.findIndex((x,i)=> i!==row && String(x.codigo||'').trim().toUpperCase()===k);
+  if(other>=0){
+    const o = DATA[other];
+    const prev = (el.dataset.prev||'').trim(); DATA[row].codigo = prev || 'N/D'; el.value = prev; el.classList.add('dup-err');
+    dupWarn('⚠ O código '+k+' já está cadastrado ('+(o.data ? o.data.split('-').reverse().join('/') : 'sem data')+(o.status ? ' · '+o.status : '')+'). Não foi adicionado de novo.');
+    el.dataset.prev = prev;
+    renderKPIs(); renderCharts(); scheduleSave();
+    setTimeout(()=>el.classList.remove('dup-err'), 4000);
+  } else { el.classList.remove('dup-err'); }
+});
 // ---------- Seleção de linhas (checkbox por linha + selecionar todas) ----------
 document.getElementById('tbody').addEventListener('change', (e)=>{
   const chk = e.target.closest('.row-select');
@@ -1348,6 +1368,7 @@ function markRowEdited(uid){
 }
 
 function renderTable(){
+  const __cnt = {}; DATA.forEach(x=>{ const k=String(x.codigo||'').trim().toUpperCase(); if(k && k!=='N/D') __cnt[k]=(__cnt[k]||0)+1; });
   const q = document.getElementById('searchBox').value.trim().toLowerCase();
   let rows = DATA.map((r,i)=>({...r, __idx:i}));
   if(resolutionFilter !== 'todos'){
@@ -1369,7 +1390,7 @@ function renderTable(){
     <tr data-row="${r.__idx}" data-uid="${r._uid}"${r._uid===lastEditedUid ? ' class="row-edited"' : ''}>
       <td><input type="checkbox" class="row-select" data-uid="${r._uid}" ${selectedUids.has(r._uid) ? 'checked' : ''}></td>
       <td>${renderChip('loja', r.loja, r.__idx)}</td>
-      <td><input type="text" class="cell-input mono" data-field="codigo" data-row="${r.__idx}"
+      <td><input type="text" class="cell-input mono${(__cnt[String(r.codigo||'').trim().toUpperCase()]||0)>1?' dup-err':''}" title="${(__cnt[String(r.codigo||'').trim().toUpperCase()]||0)>1?'Código repetido em outra linha':''}" data-field="codigo" data-row="${r.__idx}"
             value="${r.codigo==='N/D' ? '' : r.codigo}" placeholder="N/D"></td>
       <td><input type="text" class="cell-input mono" data-field="codigo_rastreio" data-row="${r.__idx}"
             value="${r.codigo_rastreio==='N/D' ? '' : r.codigo_rastreio}" placeholder="N/D"></td>
