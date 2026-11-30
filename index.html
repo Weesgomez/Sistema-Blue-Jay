@@ -6292,7 +6292,7 @@ updateFloatingScrollbar();
       } else if(view === 'analisador'){
         viewAnalisador.style.display = 'block';
         if(!analisadorLoaded){
-          analisadorIframe.src = 'analisador.html';
+          analisadorIframe.src = 'analisador.html?v=' + Date.now();
           analisadorLoaded = true;
         }
       } else {
