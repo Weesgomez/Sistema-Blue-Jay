@@ -483,8 +483,8 @@ async function save(img,suf){
     else{const a=document.createElement('a');a.href=URL.createObjectURL(out);a.download=name;a.click()}
   }finally{busy(false)}
 }
-$('dl').onclick=()=>fixed&&save(fixed,'_corrigido_DTF');
-$('dlo').onclick=()=>save(orig,'_'+(+$('outDpi').value||300)+'dpi');
+$('dl').onclick=()=>fixed&&save(fixed,'_corrigido_'+(+$('outDpi').value||300)+'dpi_ayresprint');
+$('dlo').onclick=()=>save(orig,'_'+(+$('outDpi').value||300)+'dpi_ayresprint');
 }
 </script>
 </body>
