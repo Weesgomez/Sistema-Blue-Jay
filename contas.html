@@ -355,7 +355,7 @@ function contaDevolucao(p,custoDe){
   const ch=cob.filter(c=>c&&c.tipo==='CHARGE').reduce((a,c)=>a+(+c.valor||0),0), bo=cob.filter(c=>c&&c.tipo==='BONUS').reduce((a,c)=>a+(+c.valor||0),0);
   const mlNet=Math.max(0,Math.round((ch-bo)*100)/100);
   let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i,p.data_pedido); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
-  const perdeuPeca=d&&['defeito','nao_chegou','reclamado','prejuizo'].includes(d.etapa);
+  const perdeuPeca=d&&['defeito','nao_chegou','reclamado','prejuizo'].includes(d.etapa)&&faseDev(d,p).k!=='pago';
   const prod=perdeuPeca?cp:0, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {dev:true,d,tot:0,receb:-mlNet,esperado:-mlNet,recebido:null,dif:0,cf:null,ml:mlNet,mlNet,temCob,fFlex:0,cp:prod,cpPeca:cp,imp:0,emb,flex,lucro:-(mlNet+prod+emb+flex),falta:perdeuPeca&&falta,estimado:false,desc:0};
 }
@@ -379,12 +379,13 @@ function tarifasSemDev(){const comDev=new Set((data.devolucoes||[]).map(d=>d.ped
 // dias para avisar o ML que o pacote voltou com problema (conte a partir da chegada)
 const PRAZO_DEV_DIAS=3;
 function faseDev(d,p){
+  // comprador não mandou de volta, o ML encerrou e a venda ficou paga: não é perda
+  if(p&&p.status==='paid'&&(d.dinheiro==='available'||d.reclamacao_status==='closed')&&(!d.dev_status||['sem_devolucao','cancelled','expired','failed'].includes(d.dev_status))) return {k:'pago',t:'Venda mantida — comprador não devolveu',c:'ok'};
   if(['defeito','nao_chegou','reclamado'].includes(d.etapa)){const base=d.chegou_em||d.etapa_em;const lim=base?new Date(new Date(base).getTime()+PRAZO_DEV_DIAS*864e5):null;const venc=lim&&lim<new Date();const nome={defeito:'Com defeito',nao_chegou:'Não chegou',reclamado:'Avisado ao ML — aguardando'}[d.etapa];return {k:'problema',t:d.etapa==='reclamado'?nome:nome+(lim?(venc?' · prazo do ML passou':' · avise o ML até '+lim.toLocaleDateString('pt-BR')):''),c:d.etapa==='reclamado'?'warn':'bad'};}
   if(d.etapa==='prejuizo') return {k:'prejuizo',t:'Prejuízo — ML não reembolsou',c:'bad'};
   const conf=['recebido','ok_estoque','reembolsado','encerrado'].includes(d.etapa);
   if(conf) return {k:'resolvida',t:{recebido:'Recebido — conferido',reembolsado:'Reembolsado pelo ML',ok_estoque:'Voltou para o estoque',defeito:'Com defeito / avariado',nao_chegou:'Não chegou',encerrado:'Encerrada'}[d.etapa],c:['ok_estoque','recebido','reembolsado'].includes(d.etapa)?'ok':d.etapa==='encerrado'?'':'bad'};
   if(d.etapa==='recebido'||d.chegou_em||d.dev_status==='delivered') return {k:'chegou',t:d.etapa==='recebido'?'Recebido — falta conferir':'Chegou para você — conferir',c:'warn'};
-  if((d.dev_status==='sem_devolucao'||['cancelled','expired','failed'].includes(d.dev_status))&&(d.dinheiro==='available'||(p&&p.status&&p.status!=='cancelled'))) return {k:'pago',t:'Venda mantida — comprador não devolveu',c:'ok'};
   if(d.dev_status==='sem_devolucao') return {k:'sem',t:d.reclamacao_status==='closed'?'Encerrada sem envio de volta':'Sem envio de volta (ainda)',c:''};
   if(['cancelled','expired','failed'].includes(d.dev_status)) return {k:'sem',t:'Devolução cancelada / expirada',c:''};
   if(d.dev_status==='shipped'||d.envio_status==='shipped'||(d.origem==='nao_entregue'&&!d.chegou_em)) return {k:'caminho',t:'A caminho de volta',c:'ac'};
