@@ -597,8 +597,24 @@ async function carregarEtiq(){
   for(let i=0;i<cods.length;i+=200){const {data:s}=await sb.from('saidas').select('codigo').in('codigo',cods.slice(i,i+200));(s||[]).forEach(x=>saiu.add(x.codigo))}
   const falta=et.filter(x=>!saiu.has(x.codigo));
   $('#eResumo').textContent=et.length+' etiquetas lidas · '+(et.length-falta.length)+' já saíram · '+falta.length+' ainda não saíram';
+  prazosDoDia(d);
   const rows=$('#eFiltro').value==='falta'?falta:et;
-  $('#eTbl').innerHTML=rows.length?'<div class="scroll"><table class="stack"><thead><tr><th>Lida em</th><th>Código</th><th>Plataforma</th><th>Vendedor</th><th>Pedido</th><th>SKU</th><th>Situação</th><th>Veio de</th></tr></thead><tbody>'+rows.map(x=>'<tr><td class="num">'+esc(dataHora(x.criado_em))+'</td><td class="code">'+esc(x.codigo)+'</td><td>'+tag(x.plataforma,x.modalidade)+'</td><td>'+esc(x.vendedor||'—')+'</td><td>'+esc(x.pedido||'')+'</td><td>'+esc(x.sku||'')+'</td><td>'+(saiu.has(x.codigo)?'Saiu':'<b style="color:var(--warn)">Não saiu</b>')+'</td><td>'+esc(nomePc(x.pc||''))+(x.vezes>1?'<div class="hint" style="margin:2px 0 0;color:var(--warn)">Baixada '+x.vezes+'x · contou 1 só'+(x.repetida_pc&&x.repetida_pc!==x.pc?' (também em '+esc(nomePc(x.repetida_pc))+')':'')+'</div>':'')+'</td></tr>').join('')+'</tbody></table></div>':'<div class="empty">Nada para mostrar.</div>';
+  $('#eTbl').innerHTML=rows.length?'<div class="scroll"><table class="stack"><thead><tr><th>Lida em</th><th>Código</th><th>Plataforma</th><th>Vendedor</th><th>Pedido</th><th>SKU</th><th>Despachar até</th><th>Situação</th><th>Veio de</th></tr></thead><tbody>'+rows.map(x=>'<tr><td class="num">'+esc(dataHora(x.criado_em))+'</td><td class="code">'+esc(x.codigo)+'</td><td>'+tag(x.plataforma,x.modalidade)+'</td><td>'+esc(x.vendedor||'—')+'</td><td>'+esc(x.pedido||'')+'</td><td>'+esc(x.sku||'')+'</td><td class="num">'+(x.despachar_ate?esc(dataHora(x.despachar_ate)):'—')+'</td><td>'+(saiu.has(x.codigo)?'Saiu':'<b style="color:var(--warn)">Não saiu</b>')+'</td><td>'+esc(nomePc(x.pc||''))+(x.vezes>1?'<div class="hint" style="margin:2px 0 0;color:var(--warn)">Baixada '+x.vezes+'x · contou 1 só'+(x.repetida_pc&&x.repetida_pc!==x.pc?' (também em '+esc(nomePc(x.repetida_pc))+')':'')+'</div>':'')+'</td></tr>').join('')+'</tbody></table></div>':'<div class="empty">Nada para mostrar.</div>';
+}
+/* prazos de despacho (Mercado Livre agência: "Despachar ... antes das 15:30") */
+async function prazosDoDia(d){
+  let box=document.getElementById('ePrazos');
+  if(!box){box=document.createElement('div');box.id='ePrazos';box.style.margin='10px 0';$('#eResumo').after(box)}
+  const ini=new Date(d+'T00:00:00'),fim=new Date(ini.getTime()+864e5);
+  const {data}=await sb.from('etiquetas').select('codigo,despachar_ate,vendedor').gte('despachar_ate',ini.toISOString()).lt('despachar_ate',fim.toISOString()).limit(5000);
+  const et=data||[];
+  if(!et.length){box.innerHTML='<div class="hint">Nenhuma etiqueta com horário de despacho para este dia.</div>';return}
+  const saiu=new Set();const cods=et.map(x=>x.codigo);
+  for(let i=0;i<cods.length;i+=200){const {data:s}=await sb.from('saidas').select('codigo').in('codigo',cods.slice(i,i+200));(s||[]).forEach(x=>saiu.add(x.codigo))}
+  const g={};et.forEach(x=>{const h=hora(x.despachar_ate).slice(0,5);(g[h]=g[h]||{t:0,s:0,v:{}});g[h].t++;if(saiu.has(x.codigo))g[h].s++;else{const v=x.vendedor||'Sem vendedor';g[h].v[v]=(g[h].v[v]||0)+1}});
+  box.innerHTML='<div class="card" style="padding:12px 14px"><b>Prazos de despacho do dia</b>'+Object.keys(g).sort().map(h=>{const x=g[h],f=x.t-x.s;
+    return '<div style="margin-top:8px"><b>até '+esc(h)+'</b>: '+x.t+' etiquetas · '+x.s+' já saíram · '+(f?'<b style="color:var(--warn)">faltam '+f+'</b>':'<b style="color:var(--ok,#22c55e)">todas saíram</b>')+
+    (f?'<div class="hint" style="margin:2px 0 0">'+Object.entries(x.v).sort((a,b)=>b[1]-a[1]).map(([v,n])=>esc(v)+': '+n).join(' · ')+'</div>':'')+'</div>'}).join('')+'</div>';
 }
 $('#eDia').addEventListener('change',carregarEtiq);$('#eFiltro').addEventListener('change',carregarEtiq);
 
