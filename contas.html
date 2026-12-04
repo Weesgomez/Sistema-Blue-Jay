@@ -410,7 +410,7 @@ function repasse(v){
   const m=$('#mais'); if(m) m.addEventListener('click',()=>{lim+=200;repasse(v);});
 }
 
-let lucLim=30, cf={kw:'',neg:'',vis:'sem'}, selec=new Set();
+let lucLim=30, cf={kw:'',neg:'',vis:'sem'}, pf={kw:'',neg:'',so:'todos'}, selec=new Set();
 // chave de custo de um produto: SKU, ou o próprio anúncio quando não há SKU
 const chaveProd=o=>o.sku?o.sku:(o.item_id?'mlb:'+o.item_id:'');
 function filtroProd(lista){
@@ -420,6 +420,10 @@ function filtroProd(lista){
 function lucro(v){
   const cdf=mapaCustos(), cfg=data.config||{}, cs=v.map(p=>({p,c:contaPedido(p,cdf)}));
   const S=f=>cs.reduce((s,x)=>s+x.c[f],0), fat=S('tot'), luc=S('lucro');
+  const pkw=semAcento(pf.kw).split(/\s+/).filter(Boolean), png=semAcento(pf.neg).split(',').map(x=>x.trim()).filter(Boolean);
+  const csF=cs.filter(({p,c})=>{const t=semAcento((p.itens||[]).map(i=>(i.titulo||'')+' '+(i.sku||'')).join(' ')+' '+p.pedido_id);
+    return pkw.every(w=>t.includes(w))&&!png.some(w=>t.includes(w))&&(pf.so==='todos'||(pf.so==='prej'?c.lucro<0:c.falta));});
+  const FS=f=>csF.reduce((s,x)=>s+x.c[f],0);
   const exatos=new Map((data.custos||[]).filter(c=>!c.sku.includes('*')&&!/^titulo:/i.test(c.sku)).map(c=>[c.sku.toLowerCase(),+c.custo]));
   // vendidos no período, por produto
   const per=new Map(); v.forEach(p=>(p.itens||[]).forEach(i=>{const k=i.sku||('mlb:'+(i.item_id||''));per.set(k,(per.get(k)||0)+(+i.qtd||0));}));
@@ -496,10 +500,21 @@ function lucro(v){
     <div class="note">As regras valem também para anúncios novos. <b>titulo:camiseta -oversized -baby</b> = título com "camiseta" e sem "oversized" nem "baby". <b>*-over</b> = SKU terminando em "-over". Custo editado direto no produto vale para o item inteiro e vence as regras.</div>
   </div>
 
-  <div class="panel"><h2>Lucro por pedido<small>${int(cs.length)} vendas</small></h2>
+  <div class="panel" id="lpp"><h2>Lucro por pedido<small>${int(csF.length)} de ${int(cs.length)} vendas</small></h2>
+    <div class="form f3">
+      <div><label for="p-kw">Pesquisar (produto, SKU ou nº do pedido)</label><input class="in" id="p-kw" value="${esc(pf.kw)}" placeholder="ex.: baby look"></div>
+      <div><label for="p-neg">Palavras negativas (separe por vírgula)</label><input class="in" id="p-neg" value="${esc(pf.neg)}" placeholder="ex.: oversized, kit"></div>
+      <div><label>Mostrar</label><div class="seg" id="p-so" style="display:inline-flex">${[['todos','Todos'],['prej','Prejuízo'],['sem','Sem custo']].map(([k,t])=>`<button data-s="${k}" class="${pf.so===k?'on':''}">${t}</button>`).join('')}</div></div>
+    </div>
+    <div class="kpis" style="margin:12px 0">
+      <div class="k"><span>Vendas filtradas</span><b class="num">${brl(FS('tot'))}</b><small>${int(csF.length)} pedidos · ${int(csF.reduce((a,x)=>a+(x.p.itens||[]).reduce((b,i)=>b+(+i.qtd||0),0),0))} peças</small></div>
+      <div class="k"><span>Repasse</span><b class="num">${brl(FS('receb'))}</b><small>após tarifas e frete do ML</small></div>
+      <div class="k"><span>Custo + imposto</span><b class="num">${brl(FS('cp')+FS('imp')+FS('emb')+FS('flex'))}</b><small>produtos, imposto, embalagem, Flex</small></div>
+      <div class="k ${FS('lucro')<0?'neg':'pos'}"><span>Lucro</span><b class="num">${brl(FS('lucro'))}</b><small>margem ${FS('tot')?(FS('lucro')/FS('tot')*100).toFixed(1):0}%</small></div>
+    </div>
     <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th class="r">Venda</th><th class="r">Repasse</th><th class="r">Custo</th><th class="r">Imposto</th><th class="r">Lucro</th></tr></thead><tbody>
-    ${cs.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · #${esc(p.pedido_id)}</small></td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Repasse" class="r num">${brl(c.receb)}${c.estimado?'*':''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td></tr>`;}).join('')}
-    </tbody></table></div>${cs.length>lucLim?`<button class="btn more" id="mais">Mostrar mais (${int(cs.length-lucLim)})</button>`:''}<p class="sync" style="margin-top:8px">* frete ainda não informado pelo ML.</p></div>`;
+    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · #${esc(p.pedido_id)}</small></td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Repasse" class="r num">${brl(c.receb)}${c.estimado?'*':''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td></tr>`;}).join('')}
+    ${csF.length?'':'<tr><td class="full empty" colspan="7">Nenhuma venda com esse filtro.</td></tr>'}</tbody></table></div>${csF.length>lucLim?`<button class="btn more" id="mais">Mostrar mais (${int(csF.length-lucLim)})</button>`:''}<p class="sync" style="margin-top:8px">* frete ainda não informado pelo ML.</p></div>`;
 
   const post=async(body)=>{const {data:{session}}=await sb.auth.getSession();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify(body)});const j=await r.json();if(!r.ok) throw new Error(j.erro||'Erro');return j;};
   const guardar=(lista,rem)=>{const mapa=new Map((data.custos||[]).map(c=>[c.sku,c]));lista.forEach(c=>mapa.set(c.sku,{sku:c.sku,custo:+String(c.custo).replace(',','.')}));(rem||[]).forEach(s=>mapa.delete(s));data.custos=[...mapa.values()];};
@@ -536,6 +551,9 @@ function lucro(v){
   out.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',async()=>{try{await post({acao:'salvar_custos',custos:[],remover:[b.dataset.rm]});guardar([],[b.dataset.rm]);refaz('Regra removida');}catch(e){$('#m-cst').textContent=e.message;}}));
   $('#s-cfg').addEventListener('click',async()=>{const b=$('#s-cfg');b.disabled=true;try{await post({acao:'salvar_config',config:{imposto_pct:$('#c-imp').value,custo_embalagem:$('#c-emb').value,custo_flex:$('#c-flex').value}});data.config={imposto_pct:num($('#c-imp').value)||0,custo_embalagem:num($('#c-emb').value)||0,custo_flex:num($('#c-flex').value)||0};lucro(v);$('#m-cfg').textContent='Salvo ✔';}catch(e){$('#m-cfg').textContent=e.message;b.disabled=false;}});
   const mm=$('#mais'); if(mm) mm.addEventListener('click',()=>{lucLim+=100;lucro(v);});
+  const ligaP=(id,campo)=>{const i=$(id);let tmo;i.addEventListener('input',()=>{clearTimeout(tmo);tmo=setTimeout(()=>{pf[campo]=i.value;lucLim=30;lucro(v);const n=$(id);n.focus();n.setSelectionRange(n.value.length,n.value.length);},250);});};
+  ligaP('#p-kw','kw'); ligaP('#p-neg','neg');
+  out.querySelectorAll('#p-so button').forEach(b=>b.addEventListener('click',()=>{pf.so=b.dataset.s;lucLim=30;lucro(v);$('#lpp').scrollIntoView({block:'start'});}));
   const mp_=$('#mais-p'); if(mp_) mp_.addEventListener('click',()=>{lucLim+=30;lucro(v);});
 }
 function alertar(t){const m=$('#m-cst');if(m)m.textContent=t;}
