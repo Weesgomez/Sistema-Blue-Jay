@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Equipe · Blue Jay</title>
+<style>
+:root{color-scheme:dark;--bg:#08090c;--panel:#131519;--panel2:#191c22;--line:rgba(255,255,255,.08);--ink:#eef1f7;--soft:#9aa2b1;--accent:#3b82f6;--ok:#22c55e;--bad:#f43f5e;--font:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,Arial,sans-serif}
+:root[data-theme=light]{color-scheme:light;--bg:#EEF1F8;--panel:#fff;--panel2:#F7F8FC;--line:rgba(23,27,46,.1);--ink:#171B2E;--soft:#5B6178;--accent:#2F5597;--ok:#1E9E5B;--bad:#DA4453}
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--font);background:var(--bg);color:var(--ink);font-size:14px}
+.wrap{max-width:1100px;margin:0 auto;padding:22px 18px 60px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:0 0 10px}
+.sub{color:var(--soft);margin:0 0 18px;font-size:13px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+label.f{display:block;font-size:12px;color:var(--soft);margin-bottom:4px}
+input[type=text],input[type=password]{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px 11px;min-width:160px}
+button{font:inherit;font-weight:600;font-size:13px;cursor:pointer;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);padding:9px 14px}
+button.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+button.small{padding:6px 10px;font-size:12px}
+button:disabled{opacity:.5;cursor:default}
+.msg{font-size:13px;margin-top:8px;min-height:18px}.msg.err{color:var(--bad)}.msg.ok{color:var(--ok)}
+.u{border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px;background:var(--panel2)}
+.u.off{opacity:.55}
+.uh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center;margin-bottom:10px}
+.uh b{font-size:15px}.uh .k{color:var(--soft);font-size:12px}
+.tag{font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:rgba(59,130,246,.15);color:var(--accent);margin-left:6px}
+.tag.off{background:rgba(244,63,94,.15);color:var(--bad)}
+.mods{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px 14px;margin:6px 0 12px}
+.mods label{display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer}
+.mods input{width:17px;height:17px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.acts input{min-width:140px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Equipe</h1>
+  <p class="sub">Crie logins para a equipe e escolha o que cada pessoa pode ver. Quem é criado começa só com a <b>Bipagem</b> ligada.</p>
+
+  <div class="card">
+    <h2>Novo usuário</h2>
+    <div class="row">
+      <div><label class="f" for="nNome">Nome</label><input type="text" id="nNome" placeholder="Ex.: João"></div>
+      <div><label class="f" for="nUser">Usuário (para entrar)</label><input type="text" id="nUser" placeholder="Ex.: joao" autocomplete="off"></div>
+      <div><label class="f" for="nPass">Senha (mín. 6)</label><input type="password" id="nPass" autocomplete="new-password"></div>
+      <button class="pri" id="nCriar">Criar usuário</button>
+    </div>
+    <div class="msg" id="nMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>Usuários</h2>
+    <div id="lista">Carregando…</div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script>
+(function(){
+  "use strict";
+  var API = 'https://rvmbsqrmrkhegdophfpu.supabase.co/functions/v1/bj-equipe';
+  var sb = window.supabase.createClient('https://rvmbsqrmrkhegdophfpu.supabase.co', 'sb_publishable_87-6Lrr7F59aAl1KT_AV2w_WLl6C9of');
+  var NOMES = { debitos:'💰 Controle de Débitos', entregas:'🚚 Entrega Direta e Flex', sublimacao:'👕 Débitos Sublimação', estoque:'📦 Controle de Estoque', ficha:'🧾 Ficha de Produção', analisador:'🔍 Analisador DTF', contas:'🛒 Contas ML / Shopee', bipagem:'📦 Bipagem (bipar e consultar)', bipagem_gestao:'🛠️ Bipagem: gestão (vendedores, apagar, renomear PCs)' };
+  var $ = function(s){ return document.querySelector(s); };
+  var esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+
+  function tema(){ try{ var t = parent.document.documentElement.getAttribute('data-theme'); t ? document.documentElement.setAttribute('data-theme', t) : document.documentElement.removeAttribute('data-theme'); }catch(e){} }
+  tema(); try{ new MutationObserver(tema).observe(parent.document.documentElement, {attributes:true, attributeFilter:['data-theme']}); }catch(e){}
+
+  async function chamar(corpo){
+    var s = (await sb.auth.getSession()).data.session;
+    if(!s) throw new Error('Faça login no Blue Jay.');
+    var r = await fetch(API, { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:'Bearer ' + s.access_token }, body: JSON.stringify(corpo) });
+    var j = await r.json().catch(function(){ return {}; });
+    if(!r.ok) throw new Error(j.erro || 'Erro');
+    return j;
+  }
+
+  var MODS = [];
+  async function carregar(){
+    try{
+      var j = await chamar({ acao:'listar' });
+      MODS = j.modulos;
+      $('#lista').innerHTML = j.usuarios.map(function(u){
+        var eu = u.user_id === j.eu, p = u.permissoes || {};
+        var login = String(u.email || '').replace('@bluejay.local', '');
+        return '<div class="u' + (u.ativo ? '' : ' off') + '" data-id="' + esc(u.user_id) + '">' +
+          '<div class="uh"><div><b>' + esc(u.nome || login) + '</b>' + (u.admin ? '<span class="tag">Administrador</span>' : '') + (u.ativo ? '' : '<span class="tag off">Desativado</span>') +
+          '<div class="k">Entra com: ' + esc(login) + (eu ? ' · você' : '') + '</div></div></div>' +
+          (u.admin ? '<div class="k" style="color:var(--soft);font-size:13px;margin-bottom:10px">Administrador vê todas as abas.</div>' :
+            '<div class="mods">' + MODS.map(function(m){ return '<label><input type="checkbox" data-m="' + m + '"' + (p[m] ? ' checked' : '') + '> ' + esc(NOMES[m] || m) + '</label>'; }).join('') + '</div>') +
+          '<div class="acts">' +
+            (u.admin ? '' : '<button class="pri small" data-a="salvar">Salvar abas</button>') +
+            '<input type="password" placeholder="Nova senha" data-k="senha" autocomplete="new-password"><button class="small" data-a="senha">Trocar senha</button>' +
+            (eu ? '' : '<button class="small" data-a="ativo">' + (u.ativo ? 'Desativar' : 'Reativar') + '</button>') +
+            (eu ? '' : '<button class="small" data-a="admin">' + (u.admin ? 'Tirar administrador' : 'Tornar administrador') + '</button>') +
+          '</div><div class="msg"></div></div>';
+      }).join('') || 'Nenhum usuário.';
+      window.__lista = j.usuarios;
+    }catch(e){ $('#lista').innerHTML = '<div class="msg err">' + esc(e.message) + '</div>'; }
+  }
+
+  $('#lista').addEventListener('click', async function(ev){
+    var b = ev.target.closest('button[data-a]'); if(!b) return;
+    var box = b.closest('.u'), id = box.getAttribute('data-id'), msg = box.querySelector('.msg'), a = b.getAttribute('data-a');
+    var u = (window.__lista || []).find(function(x){ return x.user_id === id; }) || {};
+    msg.className = 'msg'; msg.textContent = 'Salvando…'; b.disabled = true;
+    try{
+      if(a === 'salvar'){
+        var p = {}; box.querySelectorAll('input[data-m]').forEach(function(c){ p[c.getAttribute('data-m')] = c.checked; });
+        await chamar({ acao:'salvar', user_id:id, permissoes:p });
+        msg.className = 'msg ok'; msg.textContent = 'Abas salvas. Vale no próximo login da pessoa.'; b.disabled = false; return;
+      }
+      if(a === 'senha'){ await chamar({ acao:'senha', user_id:id, senha: box.querySelector('[data-k=senha]').value }); msg.className = 'msg ok'; msg.textContent = 'Senha trocada.'; b.disabled = false; return; }
+      if(a === 'ativo'){ await chamar({ acao:'ativo', user_id:id, ativo: !u.ativo }); }
+      if(a === 'admin'){
+        if(!u.admin && !confirm('Administrador vê TODAS as abas e pode mexer na equipe. Confirmar?')){ msg.textContent = ''; b.disabled = false; return; }
+        await chamar({ acao:'salvar', user_id:id, permissoes: u.permissoes || {}, admin: !u.admin });
+      }
+      await carregar();
+    }catch(e){ msg.className = 'msg err'; msg.textContent = e.message; b.disabled = false; }
+  });
+
+  $('#nCriar').addEventListener('click', async function(){
+    var m = $('#nMsg'); m.className = 'msg'; m.textContent = 'Criando…'; this.disabled = true;
+    try{
+      await chamar({ acao:'criar', nome: $('#nNome').value, usuario: $('#nUser').value, senha: $('#nPass').value });
+      m.className = 'msg ok'; m.textContent = 'Usuário criado. Ele entra no Blue Jay com "' + $('#nUser').value.trim().toLowerCase() + '" e a senha. Só a Bipagem está ligada.';
+      $('#nNome').value = $('#nUser').value = $('#nPass').value = '';
+      await carregar();
+    }catch(e){ m.className = 'msg err'; m.textContent = e.message; }
+    this.disabled = false;
+  });
+
+  carregar();
+})();
+</script>
+</body>
+</html>
