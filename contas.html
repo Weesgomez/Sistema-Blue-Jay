@@ -144,6 +144,10 @@ button.c{font:inherit;color:inherit;width:100%}
 </style>
 
 <style>
+.ed{display:inline-flex;gap:6px;align-items:center;justify-content:flex-end}
+.ed .btn{min-height:40px;padding:6px 12px}
+.ed .btn.ok{border-color:var(--ok);color:var(--ok)}
+.ed .btn:disabled{opacity:.45;cursor:default}
 .c li.clk{cursor:pointer;border-radius:6px;padding:3px 6px;margin:0 -6px}
 .c li.clk:hover{background:var(--p3);color:var(--ink)}
 .c li.sel{background:var(--acbg);color:var(--ink)}
@@ -295,7 +299,7 @@ function desenhar(soBadges){
   const atr=pend.filter(p=>prazoInfo(p).k==='atrasado').length;
   $('#b-ent').textContent=atr?atr+' atrasado'+(atr>1?'s':''):pend.length; $('#b-ent').className='badge'+(atr?'':' z');
   const nc=peds.filter(p=>p.status==='cancelled').length; $('#b-can').textContent=nc;
-  const cdf=mapaCustos(); const sem=new Set((data.skus_todos||[]).filter(o=>cdf(o)==null).map(o=>o.sku||o.item_id));
+  const cdf=mapaCustos(); const sem=new Set(((data.anuncios||[]).length?(data.anuncios||[]).map(a=>({item_id:a.item_id,titulo:a.titulo,sku:(a.skus||'').split(' ')[0]})):(data.skus_todos||[])).filter(o=>cdf(o)==null).map(o=>o.item_id||o.sku));
   $('#b-luc').textContent=sem.size?sem.size+' sem custo':'ok'; $('#b-luc').className='badge'+(sem.size?'':' z');
   $('#b-at').textContent=at; $('#b-at').className='badge'+(at?'':' z');
   if(soBadges) return;
@@ -411,7 +415,7 @@ let lucLim=30, cf={kw:'',neg:'',vis:'sem'}, selec=new Set();
 const chaveProd=o=>o.sku?o.sku:(o.item_id?'mlb:'+o.item_id:'');
 function filtroProd(lista){
   const kw=semAcento(cf.kw).split(/[\s,]+/).filter(Boolean), ng=semAcento(cf.neg).split(',').map(x=>x.trim()).filter(Boolean);
-  return lista.filter(o=>{const t=semAcento((o.titulo||'')+' '+(o.sku||''));return kw.every(w=>t.includes(w))&&!ng.some(w=>t.includes(w));});
+  return lista.filter(o=>{const t=semAcento((o.titulo||'')+' '+(o.skus||[o.sku]).join(' ')+' '+(o.item_id||''));return kw.every(w=>t.includes(w))&&!ng.some(w=>t.includes(w));});
 }
 function lucro(v){
   const cdf=mapaCustos(), cfg=data.config||{}, cs=v.map(p=>({p,c:contaPedido(p,cdf)}));
@@ -419,7 +423,12 @@ function lucro(v){
   const exatos=new Map((data.custos||[]).filter(c=>!c.sku.includes('*')&&!/^titulo:/i.test(c.sku)).map(c=>[c.sku.toLowerCase(),+c.custo]));
   // vendidos no período, por produto
   const per=new Map(); v.forEach(p=>(p.itens||[]).forEach(i=>{const k=i.sku||('mlb:'+(i.item_id||''));per.set(k,(per.get(k)||0)+(+i.qtd||0));}));
-  const todos=(data.skus_todos||[]).map(o=>({...o,chave:chaveProd(o),custo:cdf(o),qp:per.get(o.sku||('mlb:'+(o.item_id||'')))||0}));
+  // todos os anúncios da conta + itens vendidos de anúncios que já não existem
+  const vistos=new Set((data.anuncios||[]).map(a=>a.item_id));
+  const perItem=new Map(); v.forEach(p=>(p.itens||[]).forEach(i=>perItem.set(i.item_id,(perItem.get(i.item_id)||0)+(+i.qtd||0))));
+  const todos=[...(data.anuncios||[]).map(a=>{const sk=(a.skus||'').split(' ').filter(Boolean);return {item_id:a.item_id,titulo:a.titulo,sku:sk[0]||'',skus:sk,preco:a.preco,status:a.status,qtd:a.vendidos||0,chave:'mlb:'+a.item_id,qp:perItem.get(a.item_id)||0};}),
+    ...(data.skus_todos||[]).filter(o=>!vistos.has(o.item_id)).map(o=>({...o,skus:o.sku?[o.sku]:[],chave:chaveProd(o),qp:per.get(o.sku||('mlb:'+(o.item_id||'')))||0}))]
+    .map(o=>({...o,custo:cdf(o)}));
   const comC=todos.filter(o=>o.custo!=null), semC=todos.filter(o=>o.custo==null);
   let lista=cf.vis==='sem'?semC:cf.vis==='com'?comC:todos;
   lista=filtroProd(lista).sort((a,b)=>(b.qp-a.qp)||(+b.qtd-+a.qtd));
@@ -453,7 +462,7 @@ function lucro(v){
   </div>
   </div>
 
-  <div class="panel"><h2>Custo dos produtos<small>custo por peça: peça + estampa/DTF · kits multiplicam sozinhos</small></h2>
+  <div class="panel"><h2>Custo dos produtos<small>todos os anúncios da conta · custo por peça: peça + estampa/DTF · kits multiplicam sozinhos</small></h2>
     <div class="seg" id="vis" style="margin-bottom:12px;display:inline-flex">
       <button data-v="sem" class="${cf.vis==='sem'?'on':''}">Sem custo <span class="badge ${semC.length?'':'z'}">${int(semC.length)}</span></button>
       <button data-v="com" class="${cf.vis==='com'?'on':''}">Com custo <span class="badge z">${int(comC.length)}</span></button>
@@ -462,7 +471,7 @@ function lucro(v){
     <div class="form f3">
       <div><label for="f-kw">Palavra-chave (todas precisam aparecer)</label><input class="in" id="f-kw" value="${esc(cf.kw)}" placeholder="ex.: camiseta"></div>
       <div><label for="f-neg">Palavras negativas (separe por vírgula)</label><input class="in" id="f-neg" value="${esc(cf.neg)}" placeholder="ex.: oversized, baby look"></div>
-      <div><label>&nbsp;</label><span class="sync" style="display:block;padding:10px 0">${int(lista.length)} produtos encontrados</span></div>
+      <div><label>&nbsp;</label><span class="sync" style="display:block;padding:10px 0">${int(lista.length)} anúncios encontrados</span></div>
     </div>
     <div class="tools" style="margin-top:12px;background:var(--p2);border:1px solid var(--line);border-radius:12px;padding:10px 12px">
       <button class="btn" id="sel-all-b">${todosSel?'Desmarcar todos':'Selecionar todos ('+int(lista.length)+')'}</button>
@@ -472,18 +481,18 @@ function lucro(v){
       <button class="btn" id="b-rg" ${cf.kw.trim()?'':'disabled'} title="Vale também para anúncios futuros com essas palavras">Salvar como regra</button>
       <span class="ok-msg" id="m-cst"></span>
     </div>
-    <div style="overflow-x:auto;margin-top:8px"><table class="tbl"><thead><tr><th style="width:36px"><input type="checkbox" id="sel-all" ${todosSel?'checked':''} aria-label="Selecionar todos"></th><th>Produto</th><th class="r">Vendidos</th><th class="r">No período</th><th class="r">Custo do item</th><th class="r">Editar (item inteiro)</th></tr></thead><tbody>
+    <div style="overflow-x:auto;margin-top:8px"><table class="tbl"><thead><tr><th style="width:36px"><input type="checkbox" id="sel-all" ${todosSel?'checked':''} aria-label="Selecionar todos"></th><th>Anúncio</th><th class="r">Preço</th><th class="r">Vendidos</th><th class="r">No período</th><th class="r">Custo do item</th><th class="r">Custo por peça</th></tr></thead><tbody>
     ${lista.slice(0,lucLim*10).map(o=>{const ex=o.chave?exatos.get(o.chave.toLowerCase()):undefined, k=kitQtd(o);
       return `<tr><td><input type="checkbox" class="sel" data-k="${esc(o.chave)}" ${selec.has(o.chave)?'checked':''} ${o.chave?'':'disabled'}></td>
-      <td class="full prod">${esc(o.titulo||'—')}<small>${o.sku?esc(o.sku):'<span style="color:var(--warn)">sem SKU</span> · anúncio '+esc(o.item_id||'—')}${k>1?' · kit com '+k:''}</small></td>
+      <td class="full prod">${esc(o.titulo||'—')}<small>${esc(o.item_id||'')} · ${o.skus&&o.skus.length?esc(o.skus.slice(0,4).join(', '))+(o.skus.length>4?' +'+(o.skus.length-4):''):'<span style="color:var(--warn)">sem SKU</span>'}${k>1?' · kit com '+k:''}${o.status&&o.status!=='active'?' · '+(o.status==='paused'?'pausado':o.status==='closed'?'encerrado':esc(o.status)):''}</small></td>
+      <td data-l="Preço" class="r num">${o.preco!=null?brl(o.preco):'—'}</td>
       <td data-l="Vendidos" class="r num">${int(o.qtd)}</td><td data-l="No período" class="r num">${int(o.qp)}</td>
       <td data-l="Custo" class="r num">${o.custo==null?'<span class="pill warn">sem custo</span>':brl(o.custo)+(ex==null?'<br><small class="sync">pela regra</small>':'')}</td>
-      <td data-l="Editar" class="r">${o.chave?`<input class="in cst" data-sku="${esc(o.chave)}" inputmode="decimal" value="${esc(val(ex))}" placeholder="R$">`:''}</td></tr>`;}).join('')||'<tr><td class="full empty" colspan="6">Nenhum produto com esse filtro.</td></tr>'}
+      <td data-l="Custo/peça" class="r">${o.chave?`<span class="ed"><input class="in cst ed-in" data-k="${esc(o.chave)}" data-kit="${k}" inputmode="decimal" value="${esc(ex!=null?val(Math.round(ex/k*100)/100):'')}" placeholder="${o.custo!=null?esc(val(Math.round(o.custo/k*100)/100)):'R$'}" aria-label="Custo por peça"><button class="btn ed-ok" data-k="${esc(o.chave)}" disabled>Salvar</button></span>`:''}</td></tr>`;}).join('')||'<tr><td class="full empty" colspan="7">Nenhum anúncio com esse filtro.</td></tr>'}
     </tbody></table></div>
     ${lista.length>lucLim*10?`<button class="btn more" id="mais-p">Mostrar mais (${int(lista.length-lucLim*10)})</button>`:''}
-    <div style="margin-top:10px"><button class="btn" id="s-cst">Salvar edições da tabela</button></div>
     <h2 style="font-size:15px;margin:22px 0 8px">Regras (custo por peça)</h2>
-    <div id="regras">${regras.map(r=>`<div class="tools"><input class="in" style="max-width:340px" value="${esc(r.sku)}" disabled><input class="in cst" data-sku="${esc(r.sku)}" inputmode="decimal" value="${esc(val(r.custo))}"><button class="btn" data-rm="${esc(r.sku)}">Remover</button></div>`).join('')||'<p class="sync">Nenhuma regra ainda.</p>'}</div>
+    <div id="regras">${regras.map(r=>`<div class="tools"><input class="in" style="max-width:340px" value="${esc(r.sku)}" disabled><span class="ed"><input class="in cst ed-in" data-k="${esc(r.sku)}" data-kit="1" inputmode="decimal" value="${esc(val(r.custo))}"><button class="btn ed-ok" disabled>Salvar</button></span><button class="btn" data-rm="${esc(r.sku)}">Remover</button></div>`).join('')||'<p class="sync">Nenhuma regra ainda.</p>'}</div>
     <div class="note">As regras valem também para anúncios novos. <b>titulo:camiseta -oversized -baby</b> = título com "camiseta" e sem "oversized" nem "baby". <b>*-over</b> = SKU terminando em "-over". Custo editado direto no produto vale para o item inteiro e vence as regras.</div>
   </div>
 
@@ -515,8 +524,15 @@ function lucro(v){
     const regra='titulo:'+kw.join(' ')+(ng.length?' '+ng.map(w=>'-'+w).join(' '):'');
     try{await post({acao:'salvar_custos',custos:[{sku:regra,custo:c}]});guardar([{sku:regra,custo:c}]);refaz(`Regra "${regra}" salva ✔`);}catch(e){$('#m-cst').textContent=e.message;}});
   // edições da tabela e das regras
-  $('#s-cst').addEventListener('click',async()=>{const linhas=[...out.querySelectorAll('input.cst[data-sku]')].filter(i=>i.value.trim()!=='').map(i=>({sku:i.dataset.sku,custo:i.value}));
-    try{await post({acao:'salvar_custos',custos:linhas});guardar(linhas);refaz('Custos salvos ✔');}catch(e){$('#m-cst').textContent=e.message;}});
+  // edição direta em cada anúncio: digita o custo por peça e salva ao lado (ou Enter)
+  out.querySelectorAll('.ed').forEach(box=>{const i=box.querySelector('.ed-in'),b=box.querySelector('.ed-ok'),orig=i.value;
+    const salvar=async()=>{const c=num(i.value);if(c==null){i.focus();return;}const kit=+i.dataset.kit||1;const linha={sku:i.dataset.k,custo:Math.round(c*kit*100)/100};
+      b.disabled=true;b.textContent='…';try{await post({acao:'salvar_custos',custos:[linha]});guardar([linha]);b.textContent='Salvo ✔';b.classList.add('ok');setTimeout(()=>{lucro(v);desenharBadges();},700);}catch(e){b.textContent='Erro';b.disabled=false;$('#m-cst').textContent=e.message;}};
+    i.addEventListener('input',()=>{b.disabled=i.value.trim()===orig||num(i.value)==null;b.textContent='Salvar';});
+    i.addEventListener('keydown',e=>{if(e.key==='Enter'&&!b.disabled){e.preventDefault();salvar();}});
+    b.addEventListener('click',salvar);});
+  // clicar no anúncio leva direto ao campo de custo
+  out.querySelectorAll('tr td.prod').forEach(td=>{const i=td.closest('tr').querySelector('.ed-in');if(i){td.style.cursor='pointer';td.title='Clique para editar o custo';td.addEventListener('click',()=>{i.focus();i.select();});}});
   out.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',async()=>{try{await post({acao:'salvar_custos',custos:[],remover:[b.dataset.rm]});guardar([],[b.dataset.rm]);refaz('Regra removida');}catch(e){$('#m-cst').textContent=e.message;}}));
   $('#s-cfg').addEventListener('click',async()=>{const b=$('#s-cfg');b.disabled=true;try{await post({acao:'salvar_config',config:{imposto_pct:$('#c-imp').value,custo_embalagem:$('#c-emb').value,custo_flex:$('#c-flex').value}});data.config={imposto_pct:num($('#c-imp').value)||0,custo_embalagem:num($('#c-emb').value)||0,custo_flex:num($('#c-flex').value)||0};lucro(v);$('#m-cfg').textContent='Salvo ✔';}catch(e){$('#m-cfg').textContent=e.message;b.disabled=false;}});
   const mm=$('#mais'); if(mm) mm.addEventListener('click',()=>{lucLim+=100;lucro(v);});
