@@ -181,6 +181,7 @@ button.c{font:inherit;color:inherit;width:100%}
 .dia:hover{background:var(--p2)}
 .dia b{font-size:15px}
 .note{font-size:13px;color:var(--soft);background:var(--p2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}
+.clk-c{cursor:pointer;transition:transform .12s ease,border-color .12s ease,box-shadow .12s ease,background .12s ease}.clk-c:hover{transform:translateY(-2px);border-color:var(--ac2);box-shadow:0 8px 20px rgba(0,0,0,.28)}.clk-c.sel{border-color:var(--ac2);box-shadow:inset 0 0 0 2px var(--ac2),0 6px 16px rgba(0,0,0,.22)}.clk-c.sel .sync{color:var(--ac2);font-weight:600}.clk-c:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
@@ -354,14 +355,18 @@ function contaDevolucao(p,custoDe){
   const ch=cob.filter(c=>c&&c.tipo==='CHARGE').reduce((a,c)=>a+(+c.valor||0),0), bo=cob.filter(c=>c&&c.tipo==='BONUS').reduce((a,c)=>a+(+c.valor||0),0);
   const mlNet=Math.max(0,Math.round((ch-bo)*100)/100);
   let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i,p.data_pedido); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
-  const perdeuPeca=d&&['defeito','nao_chegou'].includes(d.etapa);
+  const perdeuPeca=d&&['defeito','nao_chegou','reclamado','prejuizo'].includes(d.etapa);
   const prod=perdeuPeca?cp:0, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {dev:true,d,tot:0,receb:-mlNet,esperado:-mlNet,recebido:null,dif:0,cf:null,ml:mlNet,mlNet,temCob,fFlex:0,cp:prod,cpPeca:cp,imp:0,emb,flex,lucro:-(mlNet+prod+emb+flex),falta:perdeuPeca&&falta,estimado:false,desc:0};
 }
 // em que pé está a devolução
+// dias para avisar o ML que o pacote voltou com problema (conte a partir da chegada)
+const PRAZO_DEV_DIAS=3;
 function faseDev(d){
-  const conf=['recebido','ok_estoque','defeito','nao_chegou','encerrado'].includes(d.etapa);
-  if(conf) return {k:'resolvida',t:{recebido:'Recebido — conferido',ok_estoque:'Voltou para o estoque',defeito:'Com defeito / avariado',nao_chegou:'Não chegou',encerrado:'Encerrada'}[d.etapa],c:(d.etapa==='ok_estoque'||d.etapa==='recebido')?'ok':d.etapa==='encerrado'?'':'bad'};
+  if(['defeito','nao_chegou','reclamado'].includes(d.etapa)){const base=d.chegou_em||d.etapa_em;const lim=base?new Date(new Date(base).getTime()+PRAZO_DEV_DIAS*864e5):null;const venc=lim&&lim<new Date();const nome={defeito:'Com defeito',nao_chegou:'Não chegou',reclamado:'Avisado ao ML — aguardando'}[d.etapa];return {k:'problema',t:d.etapa==='reclamado'?nome:nome+(lim?(venc?' · prazo do ML passou':' · avise o ML até '+lim.toLocaleDateString('pt-BR')):''),c:d.etapa==='reclamado'?'warn':'bad'};}
+  if(d.etapa==='prejuizo') return {k:'prejuizo',t:'Prejuízo — ML não reembolsou',c:'bad'};
+  const conf=['recebido','ok_estoque','reembolsado','encerrado'].includes(d.etapa);
+  if(conf) return {k:'resolvida',t:{recebido:'Recebido — conferido',reembolsado:'Reembolsado pelo ML',ok_estoque:'Voltou para o estoque',defeito:'Com defeito / avariado',nao_chegou:'Não chegou',encerrado:'Encerrada'}[d.etapa],c:['ok_estoque','recebido','reembolsado'].includes(d.etapa)?'ok':d.etapa==='encerrado'?'':'bad'};
   if(d.etapa==='recebido'||d.chegou_em||d.dev_status==='delivered') return {k:'chegou',t:d.etapa==='recebido'?'Recebido — falta conferir':'Chegou para você — conferir',c:'warn'};
   if(d.dev_status==='sem_devolucao') return {k:'sem',t:d.reclamacao_status==='closed'?'Encerrada sem envio de volta':'Sem envio de volta (ainda)',c:''};
   if(['cancelled','expired','failed'].includes(d.dev_status)) return {k:'sem',t:'Devolução cancelada / expirada',c:''};
@@ -377,12 +382,12 @@ function devolucoes(){
   const vm=new Map((data.vendas_dev||[]).map(p=>[p.pedido_id,p])); (data.pedidos||[]).forEach(g=>(g.pedidos||[]).forEach(id=>{if(!vm.has(id))vm.set(id,g);}));
   const cdf=mapaCustos(), cfg=data.config||{};
   const lista=filtrar((data.devolucoes||[]).map(d=>({...d,marketplace:d.marketplace||'ml'}))).map(d=>{const p=vm.get(d.pedido_id)||{};return {d,p,f:faseDev(d)};});
-  const G=[['andamento','Em andamento',x=>['aguardando','caminho','chegou'].includes(x.f.k),'warn'],['aguardando','Comprador ainda não postou',x=>x.f.k==='aguardando','warn'],['caminho','A caminho de volta',x=>x.f.k==='caminho','ac'],['chegou','Chegou — conferir',x=>x.f.k==='chegou','bad'],['resolvida','Resolvidas',x=>x.f.k==='resolvida','ok'],['sem','Sem envio de volta / canceladas',x=>x.f.k==='sem',''],['todas','Todas (90 dias)',()=>true,'']];
+  const G=[['andamento','Em andamento',x=>['aguardando','caminho','chegou','problema'].includes(x.f.k),'warn'],['aguardando','Comprador ainda não postou',x=>x.f.k==='aguardando','warn'],['caminho','A caminho de volta',x=>x.f.k==='caminho','ac'],['chegou','Chegou — conferir',x=>x.f.k==='chegou','bad'],['problema','Com problema',x=>x.f.k==='problema','bad'],['prejuizo','Prejuízos',x=>x.f.k==='prejuizo','bad'],['resolvida','Resolvidas',x=>x.f.k==='resolvida','ok'],['sem','Sem envio de volta / canceladas',x=>x.f.k==='sem',''],['todas','Todas (90 dias)',()=>true,'']];
   const g=G.find(x=>x[0]===devSel)||G[0];
   const kw=semAcento(devKw).split(/\s+/).filter(Boolean);
   const sel=lista.filter(g[2]).filter(x=>{if(!kw.length)return true;const t=semAcento(((x.p.itens||[]).map(i=>i.titulo+' '+i.sku).join(' '))+' '+x.d.pedido_id+' '+(x.p.venda_id||'')+' '+(x.d.rastreio||''));return kw.every(w=>temPalavra(t,w));});
   const ultimo=d=>{const h=(d.envio_hist&&d.envio_hist.substatus_history)||[];const u=h[h.length-1];return u?`${SUBDEV[u.substatus]||u.substatus||''} · ${dt(u.date)}`:'';};
-  out.innerHTML=`<div class="cards">${G.slice(1,6).map(([k,t,fn,c])=>{const n=lista.filter(fn).length;return `<div class="c clk-c ${devSel===k?'sel':''}" data-dv="${k}" title="Ver lista"><h3><span class="pill ${c}">${esc(t)}</span></h3><div class="big num">${int(n)}</div><small class="sync">clique para ver ›</small></div>`;}).join('')}</div>
+  out.innerHTML=`<div class="cards">${G.slice(1,8).map(([k,t,fn,c])=>{const n=lista.filter(fn).length;return `<div class="c clk-c ${devSel===k?'sel':''}" data-dv="${k}" title="Ver lista"><h3><span class="pill ${c}">${esc(t)}</span></h3><div class="big num">${int(n)}</div><small class="sync">clique para ver ›</small></div>`;}).join('')}</div>
   <div class="panel"><h2>${esc(g[1])}<small>${int(sel.length)} devoluções</small></h2>
     <div style="display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-bottom:12px">
       <div class="seg" id="dv-seg" style="display:inline-flex">${G.map(([k,t])=>`<button data-dv="${k}" class="${devSel===k?'on':''}">${esc(t)}</button>`).join('')}</div>
@@ -395,10 +400,10 @@ function devolucoes(){
       <td data-l="Onde está"><span class="pill ${f.c}">${esc(f.t)}</span>${d.envio_status?`<br><small class="sync">${esc(ENV_DEV[d.envio_status]||d.envio_status)}${ultimo(d)?' · '+esc(ultimo(d)):''}</small>`:''}${d.chegou_em?`<br><small class="sync">chegou em ${dt(d.chegou_em)}</small>`:d.previsao?`<br><small class="sync">previsão ${dt(d.previsao)}</small>`:''}</td>
       <td data-l="Rastreio">${d.rastreio?`<span class="num">${esc(d.rastreio)}</span>${cpBtn(d.rastreio)}`:'<span class="sync">—</span>'}</td>
       <td data-l="Venda" class="r num">${p.total!=null?brl(p.total):'—'}</td>
-      <td data-l="Conferência"><div class="dv-ed" data-id="${esc(d.id)}"><select class="in dv-et" style="min-height:36px;padding:4px 8px">${[['','— escolher —'],['recebido','Recebi o pacote'],['ok_estoque','Voltou para o estoque'],['defeito','Com defeito / avariado'],['nao_chegou','Não chegou'],['encerrado','Encerrada']].map(([k,t])=>`<option value="${k}" ${(d.etapa||'')===k?'selected':''}>${t}</option>`).join('')}</select>
+      <td data-l="Conferência"><div class="dv-ed" data-id="${esc(d.id)}"><select class="in dv-et" style="min-height:36px;padding:4px 8px">${[['','— escolher —'],['recebido','Recebi o pacote'],['ok_estoque','Voltou para o estoque'],['defeito','Com defeito / avariado'],['nao_chegou','Não chegou'],['reclamado','Avisei o ML — aguardando'],['reembolsado','ML reembolsou'],['prejuizo','ML negou — prejuízo'],['encerrado','Encerrada']].map(([k,t])=>`<option value="${k}" ${(d.etapa||'')===k?'selected':''}>${t}</option>`).join('')}</select>
         <input class="in dv-obs" placeholder="observação" value="${esc(d.obs||'')}" style="min-height:36px;margin-top:6px"><button class="btn dv-ok" style="min-height:34px;margin-top:6px">Salvar</button>${d.etapa_em?`<small class="sync" style="display:block">marcado em ${dt(d.etapa_em)}</small>`:''}</div></td></tr>`;}).join('')||'<tr><td class="full empty" colspan="6">Nenhuma devolução aqui. 👍</td></tr>'}
     </tbody></table></div>
-    <p class="sync" style="margin-top:10px">A situação e o rastreio vêm do Mercado Livre e atualizam sozinhos (a cada 20 minutos). Em "Sua conferência" você marca o que aconteceu quando o pacote chega. Se marcar <b>Com defeito</b> ou <b>Não chegou</b>, o custo da peça entra como perda no lucro.</p></div>`;
+    <p class="sync" style="margin-top:10px">A situação e o rastreio vêm do Mercado Livre e atualizam sozinhos (a cada 20 minutos). Em "Sua conferência" você marca o que aconteceu quando o pacote chega. Se marcar <b>Com defeito</b> ou <b>Não chegou</b>, a devolução vai para <b>Com problema</b> com o prazo para avisar o ML. Depois marque <b>Avisei o ML</b>; se o ML reembolsar, marque <b>ML reembolsou</b> (vai para Resolvidas); se negar, <b>ML negou — prejuízo</b> (vai para Prejuízos). Enquanto não houver reembolso, o custo da peça entra como perda no lucro.</p></div>`;
   out.querySelectorAll('[data-dv]').forEach(b=>b.addEventListener('click',()=>{devSel=b.dataset.dv;devolucoes();}));
   let tmo; const ki=$('#dv-kw'); if(ki) ki.addEventListener('input',()=>{devKw=ki.value;clearTimeout(tmo);tmo=setTimeout(()=>{devolucoes();const n=$('#dv-kw');n.focus();n.setSelectionRange(n.value.length,n.value.length);},300);});
   out.querySelectorAll('.dv-ed').forEach(box=>box.querySelector('.dv-ok').addEventListener('click',async e=>{const b=e.target, id=box.dataset.id, etapa=box.querySelector('.dv-et').value, obs=box.querySelector('.dv-obs').value;
