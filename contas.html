@@ -77,6 +77,7 @@ button,input,select{font:inherit;color:inherit}
     <button class="tab" data-t="cancel">Cancelamentos<span class="badge z" id="b-can">0</span></button>
     <button class="tab" data-t="repasse">Repasse</button>
     <button class="tab" data-t="lucro">Custos e lucro<span class="badge z" id="b-luc">0</span></button>
+    <button class="tab" data-t="dev">Devoluções<span class="badge z" id="b-dev">0</span></button>
     <button class="tab" data-t="atend">Mensagens e reclamações<span class="badge z" id="b-at">0</span></button>
   </div>
   <div id="out"><div class="msg">Carregando dados…</div></div>
@@ -341,6 +342,71 @@ function agrupar(lista){
   });
   return [...m.values()].map(g=>({...g,repasse:g._mpOk?g.repasse:null,frete:g._semFrete?null:g.frete,ids:[g.venda_id,...g.pedidos].join(' ')})).sort((a,b)=>new Date(b.data_pedido)-new Date(a.data_pedido));
 }
+// ---------- devoluções ----------
+const devPorPedido=()=>{const m=new Map();(data.devolucoes||[]).forEach(d=>{if(d.pedido_id&&!m.has(d.pedido_id))m.set(d.pedido_id,d);});return m;};
+const saiuParaEntrega=p=>['delivered','not_delivered','shipped'].includes(p.envio_status)||!!(p.envio_hist&&p.envio_hist.date_shipped);
+// vendas canceladas/reembolsadas em que o produto chegou a sair: entram no lucro como perda
+function devolvidasDe(peds){const dm=devPorPedido();return peds.filter(p=>p.status==='cancelled'&&(saiuParaEntrega(p)||(p.pedidos||[p.pedido_id]).some(id=>dm.has(id))));}
+// perda de uma venda devolvida: o que o ML não estornou + embalagem + Flex + a peça, se ela não voltou boa
+function contaDevolucao(p,custoDe){
+  const cfg=data.config||{}, dm=devPorPedido(), d=(p.pedidos||[p.pedido_id]).map(id=>dm.get(id)).find(Boolean)||null;
+  const cob=(p.cobrancas||[]), temCob=cob.length>0;
+  const ch=cob.filter(c=>c&&c.tipo==='CHARGE').reduce((a,c)=>a+(+c.valor||0),0), bo=cob.filter(c=>c&&c.tipo==='BONUS').reduce((a,c)=>a+(+c.valor||0),0);
+  const mlNet=Math.max(0,Math.round((ch-bo)*100)/100);
+  let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i,p.data_pedido); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
+  const perdeuPeca=d&&['defeito','nao_chegou'].includes(d.etapa);
+  const prod=perdeuPeca?cp:0, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
+  return {dev:true,d,tot:0,receb:-mlNet,esperado:-mlNet,recebido:null,dif:0,cf:null,ml:mlNet,mlNet,temCob,fFlex:0,cp:prod,cpPeca:cp,imp:0,emb,flex,lucro:-(mlNet+prod+emb+flex),falta:perdeuPeca&&falta,estimado:false,desc:0};
+}
+// em que pé está a devolução
+function faseDev(d){
+  const conf=['ok_estoque','defeito','nao_chegou','encerrado'].includes(d.etapa);
+  if(conf) return {k:'resolvida',t:{ok_estoque:'Voltou para o estoque',defeito:'Com defeito / avariado',nao_chegou:'Não chegou',encerrado:'Encerrada'}[d.etapa],c:d.etapa==='ok_estoque'?'ok':d.etapa==='encerrado'?'':'bad'};
+  if(d.etapa==='recebido'||d.chegou_em||d.dev_status==='delivered') return {k:'chegou',t:d.etapa==='recebido'?'Recebido — falta conferir':'Chegou para você — conferir',c:'warn'};
+  if(d.dev_status==='sem_devolucao') return {k:'sem',t:d.reclamacao_status==='closed'?'Encerrada sem envio de volta':'Sem envio de volta (ainda)',c:''};
+  if(['cancelled','expired','failed'].includes(d.dev_status)) return {k:'sem',t:'Devolução cancelada / expirada',c:''};
+  if(d.dev_status==='shipped'||d.envio_status==='shipped'||(d.origem==='nao_entregue'&&!d.chegou_em)) return {k:'caminho',t:'A caminho de volta',c:'ac'};
+  if(!d.dev_status) return {k:'aguardando',t:'Buscando dados no ML…',c:''};
+  return {k:'aguardando',t:'Comprador ainda não postou',c:'warn'};
+}
+const ENV_DEV={ready_to_ship:'Etiqueta gerada — comprador ainda não postou',shipped:'Em trânsito, a caminho de você',delivered:'Entregue no seu endereço',not_delivered:'Não entregue',cancelled:'Envio cancelado'};
+const SUBDEV={printed:'etiqueta impressa',in_hub:'no centro do ML',dropped_off:'postado pelo comprador',picked_up:'coletado',out_for_delivery:'saiu para entrega',returning_to_sender:'voltando para você',returned:'devolvido para você',delayed:'atrasado',receiver_absent:'destinatário ausente',in_transit:'em trânsito'};
+const MOTIVO_DEV=m=>m==null?'':/^PDD/.test(m)?'Produto com defeito / diferente do anunciado':/^PNR/.test(m)?'Produto não recebido':/^returned|returning/.test(m)?'Não foi entregue e voltou':m==='delayed'?'Entrega atrasada':m;
+let devSel='andamento', devKw='';
+function devolucoes(){
+  const vm=new Map((data.vendas_dev||[]).map(p=>[p.pedido_id,p])); (data.pedidos||[]).forEach(g=>(g.pedidos||[]).forEach(id=>{if(!vm.has(id))vm.set(id,g);}));
+  const cdf=mapaCustos(), cfg=data.config||{};
+  const lista=filtrar((data.devolucoes||[]).map(d=>({...d,marketplace:d.marketplace||'ml'}))).map(d=>{const p=vm.get(d.pedido_id)||{};return {d,p,f:faseDev(d)};});
+  const G=[['andamento','Em andamento',x=>['aguardando','caminho','chegou'].includes(x.f.k),'warn'],['aguardando','Comprador ainda não postou',x=>x.f.k==='aguardando','warn'],['caminho','A caminho de volta',x=>x.f.k==='caminho','ac'],['chegou','Chegou — conferir',x=>x.f.k==='chegou','bad'],['resolvida','Resolvidas',x=>x.f.k==='resolvida','ok'],['sem','Sem envio de volta / canceladas',x=>x.f.k==='sem',''],['todas','Todas (90 dias)',()=>true,'']];
+  const g=G.find(x=>x[0]===devSel)||G[0];
+  const kw=semAcento(devKw).split(/\s+/).filter(Boolean);
+  const sel=lista.filter(g[2]).filter(x=>{if(!kw.length)return true;const t=semAcento(((x.p.itens||[]).map(i=>i.titulo+' '+i.sku).join(' '))+' '+x.d.pedido_id+' '+(x.p.venda_id||'')+' '+(x.d.rastreio||''));return kw.every(w=>temPalavra(t,w));});
+  const ultimo=d=>{const h=(d.envio_hist&&d.envio_hist.substatus_history)||[];const u=h[h.length-1];return u?`${SUBDEV[u.substatus]||u.substatus||''} · ${dt(u.date)}`:'';};
+  out.innerHTML=`<div class="cards">${G.slice(1,6).map(([k,t,fn,c])=>{const n=lista.filter(fn).length;return `<div class="c clk-c ${devSel===k?'sel':''}" data-dv="${k}" title="Ver lista"><h3><span class="pill ${c}">${esc(t)}</span></h3><div class="big num">${int(n)}</div><small class="sync">clique para ver ›</small></div>`;}).join('')}</div>
+  <div class="panel"><h2>${esc(g[1])}<small>${int(sel.length)} devoluções</small></h2>
+    <div style="display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-bottom:12px">
+      <div class="seg" id="dv-seg" style="display:inline-flex">${G.map(([k,t])=>`<button data-dv="${k}" class="${devSel===k?'on':''}">${esc(t)}</button>`).join('')}</div>
+      <div style="flex:1;min-width:200px"><label>Pesquisar produto, nº da venda ou rastreio</label><input class="in" id="dv-kw" value="${esc(devKw)}"></div>
+    </div>
+    <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Aberta em</th><th>Produto</th><th>Onde está</th><th>Rastreio</th><th class="r">Venda</th><th>Sua conferência</th></tr></thead><tbody>
+    ${sel.map(({d,p,f})=>{const i0=(p.itens||[])[0]||{};const vid=p.venda_id||d.pedido_id;return `<tr>
+      <td data-l="Aberta em" class="num">${dt(d.aberta_em)}<br><small class="sync">${d.origem==='nao_entregue'?'Não entregue':'Reclamação'}</small></td>
+      <td class="full prod">${qx(p)}${esc(i0.titulo||'—')}<small>${esc(i0.sku||'')} · Venda #${esc(vid)}${cpBtn(vid)} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(vid)}/detalhe" target="_blank" rel="noopener">ver no ML ↗</a><br>${esc(MOTIVO_DEV(d.motivo))}${d.dinheiro?` · dinheiro: ${esc({retained:'retido',refunded:'devolvido ao comprador',available:'liberado para você'}[d.dinheiro]||d.dinheiro)}`:''}</small></td>
+      <td data-l="Onde está"><span class="pill ${f.c}">${esc(f.t)}</span>${d.envio_status?`<br><small class="sync">${esc(ENV_DEV[d.envio_status]||d.envio_status)}${ultimo(d)?' · '+esc(ultimo(d)):''}</small>`:''}${d.chegou_em?`<br><small class="sync">chegou em ${dt(d.chegou_em)}</small>`:d.previsao?`<br><small class="sync">previsão ${dt(d.previsao)}</small>`:''}</td>
+      <td data-l="Rastreio">${d.rastreio?`<span class="num">${esc(d.rastreio)}</span>${cpBtn(d.rastreio)}`:'<span class="sync">—</span>'}</td>
+      <td data-l="Venda" class="r num">${p.total!=null?brl(p.total):'—'}</td>
+      <td data-l="Conferência"><div class="dv-ed" data-id="${esc(d.id)}"><select class="in dv-et" style="min-height:36px;padding:4px 8px">${[['','— escolher —'],['recebido','Recebi o pacote'],['ok_estoque','Voltou para o estoque'],['defeito','Com defeito / avariado'],['nao_chegou','Não chegou'],['encerrado','Encerrada']].map(([k,t])=>`<option value="${k}" ${(d.etapa||'')===k?'selected':''}>${t}</option>`).join('')}</select>
+        <input class="in dv-obs" placeholder="observação" value="${esc(d.obs||'')}" style="min-height:36px;margin-top:6px"><button class="btn dv-ok" style="min-height:34px;margin-top:6px">Salvar</button>${d.etapa_em?`<small class="sync" style="display:block">marcado em ${dt(d.etapa_em)}</small>`:''}</div></td></tr>`;}).join('')||'<tr><td class="full empty" colspan="6">Nenhuma devolução aqui. 👍</td></tr>'}
+    </tbody></table></div>
+    <p class="sync" style="margin-top:10px">A situação e o rastreio vêm do Mercado Livre e atualizam sozinhos (a cada 20 minutos). Em "Sua conferência" você marca o que aconteceu quando o pacote chega. Se marcar <b>Com defeito</b> ou <b>Não chegou</b>, o custo da peça entra como perda no lucro.</p></div>`;
+  out.querySelectorAll('[data-dv]').forEach(b=>b.addEventListener('click',()=>{devSel=b.dataset.dv;devolucoes();}));
+  let tmo; const ki=$('#dv-kw'); if(ki) ki.addEventListener('input',()=>{devKw=ki.value;clearTimeout(tmo);tmo=setTimeout(()=>{devolucoes();const n=$('#dv-kw');n.focus();n.setSelectionRange(n.value.length,n.value.length);},300);});
+  out.querySelectorAll('.dv-ed').forEach(box=>box.querySelector('.dv-ok').addEventListener('click',async e=>{const b=e.target, id=box.dataset.id, etapa=box.querySelector('.dv-et').value, obs=box.querySelector('.dv-obs').value;
+    b.disabled=true;b.textContent='…';
+    try{const {data:{session}}=await sb.auth.getSession();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify({acao:'salvar_devolucao',id,etapa,obs})});const j=await r.json();if(!r.ok)throw new Error(j.erro||'Erro');
+      const d=(data.devolucoes||[]).find(x=>x.id===id); if(d){d.etapa=etapa||null;d.obs=obs;d.etapa_em=new Date().toISOString();}
+      b.textContent='Salvo ✔';setTimeout(()=>{devolucoes();desenharBadges();},700);}catch(err){b.disabled=false;b.textContent='Salvar';alert(err.message);}}));
+}
 // quantidade comprada na venda (soma das unidades de todos os itens): 2x, 3x...
 const qx=p=>{const q=(p.itens||[]).reduce((a,i)=>a+(+i.qtd||0),0);return q>1?`<span class="qx" title="${q} unidades nesta venda">${q}x</span>`:'';};
 const cpBtn=id=>`<button type="button" class="cp" data-cp="${esc(id)}" title="Copiar número" aria-label="Copiar número ${esc(id)}">⧉</button>`;
@@ -361,13 +427,16 @@ function desenhar(soBadges){
   const cdf=mapaCustos(); const sem=new Set(((data.anuncios||[]).length?(data.anuncios||[]).map(a=>({item_id:a.item_id,titulo:a.titulo,sku:(a.skus||'').split(' ')[0]})):(data.skus_todos||[])).filter(o=>cdf(o)==null).map(o=>o.item_id||o.sku));
   $('#b-luc').textContent=sem.size?sem.size+' sem custo':'ok'; $('#b-luc').className='badge'+(sem.size?'':' z');
   $('#b-at').textContent=at; $('#b-at').className='badge'+(at?'':' z');
+  const dvAnd=(data.devolucoes||[]).map(faseDev).filter(f=>['aguardando','caminho','chegou'].includes(f.k)).length;
+  $('#b-dev').textContent=dvAnd; $('#b-dev').className='badge'+(dvAnd?'':' z');
   if(soBadges) return;
-  if(tab==='geral') geral(peds,validos); else if(tab==='pedidos') pedidos(peds); else if(tab==='entregas') entregas(validos,pend); else if(tab==='cancel') cancelamentos(peds); else if(tab==='repasse') repasse(validos); else if(tab==='lucro') lucro(validos); else atend();
+  if(tab==='dev'){ devolucoes(); return; }
+  if(tab==='geral') geral(peds,validos); else if(tab==='pedidos') pedidos(peds); else if(tab==='entregas') entregas(validos,pend); else if(tab==='cancel') cancelamentos(peds); else if(tab==='repasse') repasse(validos); else if(tab==='lucro') lucro(validos,devolvidasDe(peds)); else atend();
 }
 
 function geral(peds,v){
   const fat=v.reduce((s,p)=>s+(+p.total||0),0), tx=v.reduce((s,p)=>s+(+p.taxa_venda||0),0), fr=v.reduce((s,p)=>s+(+p.frete||0),0);
-  const cdf=mapaCustos(), cs=v.map(p=>contaPedido(p,cdf)), rec=cs.reduce((s,c)=>s+c.receb,0), luc=cs.reduce((s,c)=>s+c.lucro,0), faltaC=cs.filter(c=>c.falta).length;
+  const cdf=mapaCustos(), cs=v.map(p=>contaPedido(p,cdf)), rec=cs.reduce((s,c)=>s+c.receb,0), luc=cs.reduce((s,c)=>s+c.lucro,0)+devolvidasDe(peds).reduce((s,p)=>s+contaDevolucao(p,cdf).lucro,0), faltaC=cs.filter(c=>c.falta).length;
   const liq=rec, canc=peds.length-v.length, un=v.reduce((s,p)=>s+(p.itens||[]).reduce((a,i)=>a+(+i.qtd||0),0),0);
   const semFrete=v.filter(p=>p.frete==null&&p.envio_tipo!=='self_service').length;
   out.innerHTML=`
@@ -500,12 +569,13 @@ function filtroProd(lista){
   const kw=semAcento(cf.kw).split(/[\s,]+/).filter(Boolean), ng=palavrasNeg(cf.neg);
   return lista.filter(o=>{const t=semAcento((o.titulo||'')+' '+(o.skus||[o.sku]).join(' ')+' '+(o.item_id||''));return kw.every(w=>temPalavra(t,w))&&!ng.some(w=>temPalavra(t,w));});
 }
-function lucro(v){
-  const cdf=mapaCustos(), cfg=data.config||{}, cs=v.map(p=>({p,c:contaPedido(p,cdf)}));
+function lucro(v,devs){
+  if(devs===undefined) devs=lucro._devs||[]; else lucro._devs=devs;
+  const cdf=mapaCustos(), cfg=data.config||{}, cs=v.map(p=>({p,c:contaPedido(p,cdf)})).concat((devs||[]).map(p=>({p,c:contaDevolucao(p,cdf)}))).sort((a,b)=>new Date(b.p.data_pedido)-new Date(a.p.data_pedido));
   const S=f=>cs.reduce((s,x)=>s+x.c[f],0), fat=S('tot'), luc=S('lucro');
   const pkw=semAcento(pf.kw).split(/\s+/).filter(Boolean), png=palavrasNeg(pf.neg);
   const csF=cs.filter(({p,c})=>{const t=semAcento((p.itens||[]).map(i=>(i.titulo||'')+' '+(i.sku||'')).join(' ')+' '+(p.ids||p.pedido_id));
-    return pkw.every(w=>temPalavra(t,w))&&!png.some(w=>temPalavra(t,w))&&(pf.so==='todos'||(pf.so==='prej'?c.lucro<0:pf.so==='div'?c.dif<-0.1:c.falta));});
+    return pkw.every(w=>temPalavra(t,w))&&!png.some(w=>temPalavra(t,w))&&(pf.so==='todos'||(pf.so==='dev'?c.dev:pf.so==='prej'?c.lucro<0:pf.so==='div'?c.dif<-0.1:c.falta));});
   const FS=f=>csF.reduce((s,x)=>s+x.c[f],0);
   const exatos=new Map((data.custos||[]).filter(c=>!c.sku.includes('*')&&!/^titulo:/i.test(c.sku)).map(c=>[c.sku.toLowerCase(),+c.custo]));
   // vendidos no período, por produto
@@ -599,16 +669,16 @@ function lucro(v){
     <div class="form f3">
       <div><label for="p-kw">Pesquisar (produto, SKU ou nº do pedido)</label><input class="in" id="p-kw" value="${esc(pf.kw)}" placeholder="ex.: baby look"></div>
       <div><label for="p-neg">Palavras negativas (cada palavra exclui)</label><input class="in" id="p-neg" value="${esc(pf.neg)}" placeholder="ex.: oversized, kit"></div>
-      <div><label>Mostrar</label><div class="seg" id="p-so" style="display:inline-flex">${[['todos','Todos'],['prej','Prejuízo'],['div','Divergência no repasse'],['sem','Sem custo']].map(([k,t])=>`<button data-s="${k}" class="${pf.so===k?'on':''}">${t}</button>`).join('')}</div></div>
+      <div><label>Mostrar</label><div class="seg" id="p-so" style="display:inline-flex">${[['todos','Todos'],['prej','Prejuízo'],['dev','Devoluções'],['div','Divergência no repasse'],['sem','Sem custo']].map(([k,t])=>`<button data-s="${k}" class="${pf.so===k?'on':''}">${t}</button>`).join('')}</div></div>
     </div>
     <div class="kpis" style="margin:12px 0">
       <div class="k"><span>Vendas filtradas</span><b class="num">${brl(FS('tot'))}</b><small>${int(csF.length)} pedidos · ${int(csF.reduce((a,x)=>a+(x.p.itens||[]).reduce((b,i)=>b+(+i.qtd||0),0),0))} peças</small></div>
-      <div class="k"><span>Recebido</span><b class="num">${brl(FS('receb'))}</b><small>${FS('dif')<-0.1?`<span style="color:var(--bad)">${brl(-FS('dif'))} cobrados a mais no Faturamento</span>`:'o que caiu no Mercado Pago'}</small></div>
+      <div class="k"><span>Recebido</span><b class="num">${brl(FS('receb'))}</b><small>${FS('dif')<-0.1?`<span style="color:var(--bad)">${brl(-FS('dif'))} cobrados a mais no Faturamento</span>`:'Total do ML (repasse)'}</small></div>
       <div class="k"><span>Custo + imposto</span><b class="num">${brl(FS('cp')+FS('imp')+FS('emb')+FS('flex'))}</b><small>produtos, imposto, embalagem, Flex</small></div>
-      <div class="k ${FS('lucro')<0?'neg':'pos'}"><span>Lucro</span><b class="num">${brl(FS('lucro'))}</b><small>margem ${FS('tot')?(FS('lucro')/FS('tot')*100).toFixed(1):0}%</small></div>
+      <div class="k ${FS('lucro')<0?'neg':'pos'}"><span>Lucro</span><b class="num">${brl(FS('lucro'))}</b><small>margem ${FS('tot')?(FS('lucro')/FS('tot')*100).toFixed(1):0}%${csF.some(x=>x.c.dev)?` · já desconta ${brl(-csF.filter(x=>x.c.dev).reduce((a,x)=>a+x.c.lucro,0))} de ${int(csF.filter(x=>x.c.dev).length)} devoluções`:''}</small></div>
     </div>
     <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th>Envio</th><th class="r">Venda</th><th class="r">Recebido</th><th class="r">Custo</th><th class="r">Imposto</th><th class="r">Embal./Flex</th><th class="r">Lucro</th><th class="r">MC %</th></tr></thead><tbody>
-    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}${(p.itens||[]).length>1?` <span class="pill">+${(p.itens||[]).length-1} itens</span>`:''}<small>${esc(i0.sku||'sem SKU')} · Venda ${numVenda(p)}</small></td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Recebido" class="r num" title="${esc(textoCob(p)||('Tarifa −'+brl(p.taxa_venda)+' · Frete −'+brl(p.frete)))}">${brl(c.receb)}${c.estimado?'<br><small class="sync">estimado</small>':c.dif<-0.1?`<br><small style="color:var(--bad)">Faturamento cobrou ${brl(-c.dif)} a mais</small>`:''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?'style="color:var(--warn)" title="Inclui entrega Flex"':''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td><td data-l="MC %" class="r num">${c.falta?'—':mcPill(c.tot?c.lucro/c.tot*100:0)}</td></tr>`;}).join('')}
+    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}${(p.itens||[]).length>1?` <span class="pill">+${(p.itens||[]).length-1} itens</span>`:''}<small>${esc(i0.sku||'sem SKU')} · Venda ${numVenda(p)}</small></td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${c.dev?`<span class="pill bad" title="Venda devolvida/reembolsada: o valor da venda não entra; só a perda">Devolvida</span>${c.d?`<br><small class="sync">${esc(faseDev(c.d).t)}</small>`:''}`:brl(c.tot)}</td><td data-l="Recebido" class="r num" title="${esc(textoCob(p)||('Tarifa −'+brl(p.taxa_venda)+' · Frete −'+brl(p.frete)))}">${brl(c.receb)}${c.dev?(c.temCob?(c.mlNet?'<br><small class="sync">ML não estornou</small>':'<br><small class="sync">ML estornou tudo</small>'):'<br><small class="sync">aguardando Faturamento</small>'):c.estimado?'<br><small class="sync">estimado</small>':c.dif<-0.1?`<br><small style="color:var(--bad)">Faturamento cobrou ${brl(-c.dif)} a mais</small>`:''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?'style="color:var(--warn)" title="Inclui entrega Flex"':''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td><td data-l="MC %" class="r num">${c.falta||c.dev?'—':mcPill(c.tot?c.lucro/c.tot*100:0)}</td></tr>`;}).join('')}
     ${csF.length?'':'<tr><td class="full empty" colspan="10">Nenhuma venda com esse filtro.</td></tr>'}</tbody></table></div>${csF.length>lucLim?`<button class="btn more" id="mais">Mostrar mais (${int(csF.length-lucLim)})</button>`:''}<p class="sync" style="margin-top:8px">* frete ainda não informado pelo ML.</p></div>`;
   // margem de contribuição: (repasse − custo − imposto − embalagem − Flex) ÷ valor da venda, por produto
   const mcKw=semAcento(mcf.kw).split(/\s+/).filter(Boolean);
