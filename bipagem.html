@@ -76,6 +76,14 @@ td input,td select{min-height:36px;padding:4px 8px;font-size:15px;border-width:1
 #camRes .big{font:800 26px/1.1 "Archivo Narrow",Archivo;overflow-wrap:anywhere}
 #camRes.ok{background:var(--ok);color:#fff}#camRes.dup{background:var(--bad);color:#fff}#camRes.warn{background:var(--warn);color:#fff}
 #camRes .k{color:inherit;opacity:.85}
+#camTopo{position:absolute;left:0;right:0;top:0;padding:10px 12px;background:linear-gradient(rgba(0,0,0,.82),rgba(0,0,0,.55) 80%,transparent);color:#fff;pointer-events:none;z-index:3}
+#camTopo .cnt{display:flex;align-items:baseline;gap:8px}
+#camTopo .num{font:800 52px/1 "Archivo Narrow",Archivo;transition:transform .15s}
+#camTopo .num.pulo{transform:scale(1.25);color:#7CFC9A}
+#camTopo .lbl{font-size:15px;opacity:.9}
+#camTopo .ult{font:700 17px/1.25 Archivo,sans-serif;margin-top:4px;overflow-wrap:anywhere}
+#camTopo ol{margin:4px 0 0;padding:0;list-style:none;font-size:13px;opacity:.85;max-height:66px;overflow:hidden}
+#camTopo ol li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #camBar{display:flex;gap:8px;padding:10px;background:#000}
 #camBar button{flex:1;background:#fff;color:#111;border-color:#fff}
 #camBar button.ghost{background:transparent;color:#fff}
@@ -300,7 +308,7 @@ th{background:var(--soft)}
 </section>
 <div id="boot" class="hint">Carregando…</div>
 <div id="cam" hidden>
-  <div id="camBox"><div id="camReader"></div><div id="camMira"></div></div>
+  <div id="camBox"><div id="camReader"></div><div id="camMira"></div><div id="camTopo" aria-live="polite"></div></div>
   <div id="camRes" aria-live="polite"><div class="k">Aponte para o QR ou o código de barras da etiqueta</div><div class="big">Câmera ligada</div></div>
   <div id="camBar"><button id="camLuz" class="ghost" type="button" hidden>Lanterna</button><button id="camFechar" type="button">Fechar câmera</button></div>
 </div>
@@ -450,7 +458,8 @@ function parse(raw){
 
 /* ---------- som ---------- */
 let ac=null;
-function beep(ok){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.connect(g);g.connect(ac.destination);o.type='square';o.frequency.value=ok?1250:220;g.gain.value=.08;o.start();o.stop(ac.currentTime+(ok?.09:.45))}catch(e){}}
+function somPronto(){try{ac=ac||new AudioContext();if(ac.state==='suspended')ac.resume()}catch(e){}}
+function beep(ok){try{ac=ac||new AudioContext();if(ac.state==='suspended')ac.resume();const o=ac.createOscillator(),g=ac.createGain();o.connect(g);g.connect(ac.destination);o.type='square';o.frequency.value=ok?1250:220;g.gain.value=.22;o.start();o.stop(ac.currentTime+(ok?.12:.45))}catch(e){}}
 
 function tag(p,m){const t=esc(p||'')+(m?' · '+esc(m):'');return p==='Mercado Livre'?'<span class="tag ml">'+t+'</span>':p==='Shopee'?'<span class="tag sp">'+t+'</span>':p?'<span class="tag">'+t+'</span>':''}
 function show(cls,title,big,s,extra){
@@ -472,8 +481,8 @@ async function bipar(raw){
   const {data,error}=await sb.rpc('bipar',{p_codigo:p.codigo,p_plataforma:p.plataforma,p_sender:p.sender||null,p_chave:p.chave||null,p_loja:$('#ativo').value||null,p_modalidade:p.modalidade||null});
   if(error){beep(false);show('dup','Não salvou',p.codigo,null,'Verifique a internet e bipe de novo. ('+error.message+')');return}
   const s=data.saida;
-  if(data.status==='duplicado'){beep(false);show('dup','JÁ BIPADO — não despachar de novo',s.vendedor||s.codigo,s,'Primeira bipagem em '+dataHora(s.saiu_em)+' por '+(s.operador_nome||'—'));return}
-  ultimo=s;beep(true);
+  if(data.status==='duplicado'){beep(false);camDup(s);show('dup','JÁ BIPADO — não despachar de novo',s.vendedor||s.codigo,s,'Primeira bipagem em '+dataHora(s.saiu_em)+' por '+(s.operador_nome||'—'));return}
+  ultimo=s;beep(true);camAdd(s);
   if(s.vendedor)show('ok','Saída registrada · '+(s.origem||''),s.vendedor,s);
   else{show('warn','Saída registrada · ESCOLHA O VENDEDOR',s.codigo,s,!$('#cam').hidden?'Lendo o remetente pela câmera… mantenha a etiqueta na frente.':'A etiqueta deste pacote não chegou ao sistema (PDF não foi baixado). Escolha o vendedor para continuar.');if(!$('#cam').hidden)lerFoto(s)}
   carregarHoje();
@@ -483,7 +492,7 @@ async function setVend(nome,origem,chave){
   const {data,error}=await sb.rpc('definir_vendedor_foto',{p_id:ultimo.id,p_vendedor:nome,p_origem:origem||'escolhido no bipe',p_chave:chave||null});
   if(error){show('warn','Não salvou o vendedor',ultimo.codigo,ultimo,error.message);return}
   if(data.status==='duplicado'){const d=data.saida;ultimo=null;beep(false);show('dup','JÁ BIPADO — este pacote já saiu por outro código',d.vendedor||d.codigo,d,'Primeira bipagem em '+dataHora(d.saiu_em)+' por '+(d.operador_nome||'—'));carregarHoje();return}
-  ultimo=data.saida;beep(true);show('ok','Vendedor definido'+(origem&&origem.startsWith('foto')?' pela foto da etiqueta':''),nome,ultimo);carregarHoje();foca();
+  ultimo=data.saida;beep(true);camAdd(ultimo);show('ok','Vendedor definido'+(origem&&origem.startsWith('foto')?' pela foto da etiqueta':''),nome,ultimo);carregarHoje();foca();
 }
 $('#res').addEventListener('click',e=>{const b=e.target.closest('[data-pick]');if(b)setVend(vend[+b.dataset.pick].nome)});
 $('#camRes').addEventListener('click',e=>{const b=e.target.closest('[data-pick]');if(b)setVend(vend[+b.dataset.pick].nome)});
@@ -784,11 +793,31 @@ async function lerFoto(s){
   $('#camRes').appendChild(box);$('#res').appendChild(box.cloneNode(true));
 }
 
+/* ---------- contador da câmera (zera ao fechar) ---------- */
+let camSess=[];
+function camDesc(s){return (s.pedido?'Pedido '+s.pedido:'Rastreio '+s.codigo)+(s.vendedor?' · '+s.vendedor:'')}
+function camRender(flash,msg){
+  const t=$('#camTopo');if(!t)return;
+  const n=camSess.length,u=camSess[0];
+  t.innerHTML='<div class="cnt"><span class="num'+(flash?' pulo':'')+'">'+n+'</span><span class="lbl">'+(n===1?'pacote bipado':'pacotes bipados')+' agora</span></div>'
+   +'<div class="ult">'+(msg?esc(msg):u?esc(camDesc(u))+(u.pedido?'<div style="font-weight:400;font-size:13px;opacity:.85">Rastreio '+esc(u.codigo)+'</div>':''):'Aguardando primeira etiqueta…')+'</div>'
+   +(camSess.length>1?'<ol>'+camSess.slice(1,5).map(x=>'<li>'+esc(hora(x.saiu_em))+' · '+esc(camDesc(x))+'</li>').join('')+'</ol>':'');
+  if(flash)setTimeout(()=>{const e=t.querySelector('.num');e&&e.classList.remove('pulo')},250);
+}
+function camAdd(s){
+  if($('#cam').hidden||!s)return;
+  const i=camSess.findIndex(x=>x.id===s.id);
+  if(i>=0){camSess.splice(i,1);camSess.unshift(s);camRender(false)}
+  else{camSess.unshift(s);camRender(true)}
+}
+function camDup(s){if(!$('#cam').hidden)camRender(false,'Já bipado antes: '+(s?camDesc(s):''))}
+
 /* ---------- câmera ---------- */
 let leitor=null,ultCod='',ultT=0,ocupado=false;
 async function abrirCam(){
   if(!window.Html5Qrcode){show('warn','Leitor da câmera não carregou','Verifique a internet e recarregue a página');return}
   $('#cam').hidden=false;document.body.style.overflow='hidden';
+  somPronto();camSess=[];camRender(false);
   carregaOCR();
   $('#camRes').className='';$('#camRes').innerHTML='<div class="k">Aponte para o QR ou o código de barras da etiqueta</div><div class="big">Abrindo câmera…</div>';
   const F=Html5QrcodeSupportedFormats;
@@ -814,6 +843,7 @@ async function fecharCam(){
   try{if(leitor){if(leitor.isScanning)await leitor.stop();leitor.clear()}}catch(e){}
   leitor=null;luz=false;$('#camLuz').textContent='Lanterna';
   $('#cam').hidden=true;document.body.style.overflow='';
+  camSess=[];camRender(false);
 }
 let luz=false;
 $('#camLuz').addEventListener('click',async()=>{try{luz=!luz;await leitor.applyVideoConstraints({advanced:[{torch:luz}]});$('#camLuz').textContent=luz?'Apagar lanterna':'Lanterna'}catch(e){$('#camLuz').hidden=true}});
