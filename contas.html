@@ -378,12 +378,13 @@ function tarifasSemDev(){const comDev=new Set((data.devolucoes||[]).map(d=>d.ped
   return '<div class="panel" style="margin-top:14px"><h2>Tarifa de devolução sem devolução registrada<small>'+sem.length+' venda(s) · confira se a cobrança é devida</small></h2>'+sem.map(p=>{const id=p.venda_id||p.pedido_id,i0=(p.itens||[])[0]||{};return '<div class="sync" style="padding:8px 0;border-top:1px solid var(--line)">'+dt(p.data_pedido)+' · Venda #'+esc(id)+cpBtn(id)+' · '+esc(i0.titulo||'')+' · <b>'+brl(tarifaDev(p).v)+'</b></div>';}).join('')+'</div>';}
 // dias para avisar o ML que o pacote voltou com problema (conte a partir da chegada)
 const PRAZO_DEV_DIAS=3;
-function faseDev(d){
+function faseDev(d,p){
   if(['defeito','nao_chegou','reclamado'].includes(d.etapa)){const base=d.chegou_em||d.etapa_em;const lim=base?new Date(new Date(base).getTime()+PRAZO_DEV_DIAS*864e5):null;const venc=lim&&lim<new Date();const nome={defeito:'Com defeito',nao_chegou:'Não chegou',reclamado:'Avisado ao ML — aguardando'}[d.etapa];return {k:'problema',t:d.etapa==='reclamado'?nome:nome+(lim?(venc?' · prazo do ML passou':' · avise o ML até '+lim.toLocaleDateString('pt-BR')):''),c:d.etapa==='reclamado'?'warn':'bad'};}
   if(d.etapa==='prejuizo') return {k:'prejuizo',t:'Prejuízo — ML não reembolsou',c:'bad'};
   const conf=['recebido','ok_estoque','reembolsado','encerrado'].includes(d.etapa);
   if(conf) return {k:'resolvida',t:{recebido:'Recebido — conferido',reembolsado:'Reembolsado pelo ML',ok_estoque:'Voltou para o estoque',defeito:'Com defeito / avariado',nao_chegou:'Não chegou',encerrado:'Encerrada'}[d.etapa],c:['ok_estoque','recebido','reembolsado'].includes(d.etapa)?'ok':d.etapa==='encerrado'?'':'bad'};
   if(d.etapa==='recebido'||d.chegou_em||d.dev_status==='delivered') return {k:'chegou',t:d.etapa==='recebido'?'Recebido — falta conferir':'Chegou para você — conferir',c:'warn'};
+  if((d.dev_status==='sem_devolucao'||['cancelled','expired','failed'].includes(d.dev_status))&&(d.dinheiro==='available'||(p&&p.status&&p.status!=='cancelled'))) return {k:'pago',t:'Venda mantida — comprador não devolveu',c:'ok'};
   if(d.dev_status==='sem_devolucao') return {k:'sem',t:d.reclamacao_status==='closed'?'Encerrada sem envio de volta':'Sem envio de volta (ainda)',c:''};
   if(['cancelled','expired','failed'].includes(d.dev_status)) return {k:'sem',t:'Devolução cancelada / expirada',c:''};
   if(d.dev_status==='shipped'||d.envio_status==='shipped'||(d.origem==='nao_entregue'&&!d.chegou_em)) return {k:'caminho',t:'A caminho de volta',c:'ac'};
@@ -397,13 +398,13 @@ let devSel='andamento', devKw='';
 function devolucoes(){
   const vm=new Map((data.vendas_dev||[]).map(p=>[p.pedido_id,p])); (data.pedidos||[]).forEach(g=>(g.pedidos||[]).forEach(id=>{if(!vm.has(id))vm.set(id,g);}));
   const cdf=mapaCustos(), cfg=data.config||{};
-  const lista=filtrar((data.devolucoes||[]).map(d=>({...d,marketplace:d.marketplace||'ml'}))).map(d=>{const p=vm.get(d.pedido_id)||{};return {d,p,f:faseDev(d)};});
-  const G=[['andamento','Em andamento',x=>['aguardando','caminho','chegou','problema'].includes(x.f.k),'warn'],['aguardando','Comprador ainda não postou',x=>x.f.k==='aguardando','warn'],['caminho','A caminho de volta',x=>x.f.k==='caminho','ac'],['chegou','Chegou — conferir',x=>x.f.k==='chegou','bad'],['problema','Com problema',x=>x.f.k==='problema','bad'],['prejuizo','Prejuízos',x=>x.f.k==='prejuizo','bad'],['recorrer','Recorrer tarifa',x=>!!suspeitaDev(x.d,x.p),'bad'],['tarifa','Com tarifa de devolução',x=>tarifaDev(x.p).v>0.01,'warn'],['resolvida','Resolvidas',x=>x.f.k==='resolvida','ok'],['sem','Sem envio de volta / canceladas',x=>x.f.k==='sem',''],['todas','Todas (90 dias)',()=>true,'']];
+  const lista=filtrar((data.devolucoes||[]).map(d=>({...d,marketplace:d.marketplace||'ml'}))).map(d=>{const p=vm.get(d.pedido_id)||{};return {d,p,f:faseDev(d,p)};});
+  const G=[['andamento','Em andamento',x=>['aguardando','caminho','chegou','problema'].includes(x.f.k),'warn'],['aguardando','Comprador ainda não postou',x=>x.f.k==='aguardando','warn'],['caminho','A caminho de volta',x=>x.f.k==='caminho','ac'],['chegou','Chegou — conferir',x=>x.f.k==='chegou','bad'],['problema','Com problema',x=>x.f.k==='problema','bad'],['prejuizo','Prejuízos',x=>x.f.k==='prejuizo','bad'],['recorrer','Recorrer tarifa',x=>!!suspeitaDev(x.d,x.p),'bad'],['tarifa','Com tarifa de devolução',x=>tarifaDev(x.p).v>0.01,'warn'],['resolvida','Resolvidas',x=>x.f.k==='resolvida','ok'],['pago','Pago — comprador não devolveu',x=>x.f.k==='pago','ok'],['sem','Sem envio de volta / canceladas',x=>x.f.k==='sem',''],['todas','Todas (90 dias)',()=>true,'']];
   const g=G.find(x=>x[0]===devSel)||G[0];
   const kw=semAcento(devKw).split(/\s+/).filter(Boolean);
   const sel=lista.filter(g[2]).filter(x=>{if(!kw.length)return true;const t=semAcento(((x.p.itens||[]).map(i=>i.titulo+' '+i.sku).join(' '))+' '+x.d.pedido_id+' '+(x.p.venda_id||'')+' '+(x.d.rastreio||''));return kw.every(w=>temPalavra(t,w));});
   const ultimo=d=>{const h=(d.envio_hist&&d.envio_hist.substatus_history)||[];const u=h[h.length-1];return u?`${SUBDEV[u.substatus]||u.substatus||''} · ${dt(u.date)}`:'';};
-  out.innerHTML=`<div class="cards">${G.slice(1,10).map(([k,t,fn,c])=>{const n=lista.filter(fn).length;return `<div class="c clk-c ${devSel===k?'sel':''}" data-dv="${k}" title="Ver lista"><h3><span class="pill ${c}">${esc(t)}</span></h3><div class="big num">${int(n)}</div><small class="sync">clique para ver ›</small></div>`;}).join('')}</div>
+  out.innerHTML=`<div class="cards">${G.slice(1,11).map(([k,t,fn,c])=>{const n=lista.filter(fn).length;return `<div class="c clk-c ${devSel===k?'sel':''}" data-dv="${k}" title="Ver lista"><h3><span class="pill ${c}">${esc(t)}</span></h3><div class="big num">${int(n)}</div><small class="sync">clique para ver ›</small></div>`;}).join('')}</div>
   <div class="panel"><h2>${esc(g[1])}<small>${int(sel.length)} devoluções</small></h2>
     <div style="display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-bottom:12px">
       <div class="seg" id="dv-seg" style="display:inline-flex">${G.map(([k,t])=>`<button data-dv="${k}" class="${devSel===k?'on':''}">${esc(t)}</button>`).join('')}</div>
