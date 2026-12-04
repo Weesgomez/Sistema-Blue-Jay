@@ -265,6 +265,20 @@
   }
   #app-switcher .app-switch-btn:hover{color:var(--ink); background:rgba(255,255,255,.04);}
   #app-switcher .app-switch-btn.active{color:var(--ink); background:var(--panel-2); box-shadow:inset 0 -2px 0 var(--accent);}
+  /* ---- Celular: as abas viram um menu ---- */
+  #app-switcher .bj-menu-btn{display:none;}
+  @media (max-width:760px){
+    #app-switcher .bj-menu-btn{
+      display:flex; align-items:center; gap:10px; width:100%; height:46px; flex:none; border:none; border-radius:0;
+      background:transparent; color:var(--ink); font-weight:700; font-size:15px; padding:0 16px; cursor:pointer;
+    }
+    #app-switcher .bj-menu-btn .ic{font-size:20px; line-height:1;}
+    #app-switcher .bj-menu-btn .seta{margin-left:auto; color:var(--ink-mute); font-size:12px;}
+    #app-switcher .app-switch-btn{display:none;}
+    body.app-unlocked #app-switcher.aberto{height:auto; bottom:0; flex-direction:column; overflow-y:auto; background:rgba(8,9,12,.98);}
+    #app-switcher.aberto .app-switch-btn{display:flex; height:54px; font-size:15px; padding:0 22px; border-top:1px solid var(--line); justify-content:flex-start;}
+    #app-switcher.aberto .app-switch-btn.active{box-shadow:inset 3px 0 0 var(--accent);}
+  }
   body.app-unlocked header{top:46px;}
   #view-entregas{position:fixed; top:0; left:0; right:0; bottom:0;}
   body.app-unlocked #view-entregas{top:46px;}
@@ -6286,8 +6300,26 @@ updateFloatingScrollbar();
 
     var LAST_TAB_KEY = 'sbj_active_tab';
 
+    // Celular: botão "☰ aba atual" que abre a lista de abas
+    var switcher = document.getElementById('app-switcher');
+    var menuBtn = document.createElement('button');
+    menuBtn.type = 'button'; menuBtn.className = 'bj-menu-btn';
+    menuBtn.innerHTML = '<span class="ic">☰</span><span class="nome"></span><span class="seta">▼</span>';
+    switcher.insertBefore(menuBtn, switcher.firstChild);
+    function fecharMenu(){ switcher.classList.remove('aberto'); menuBtn.querySelector('.seta').textContent = '▼'; }
+    menuBtn.addEventListener('click', function(){
+      var ab = switcher.classList.toggle('aberto');
+      menuBtn.querySelector('.seta').textContent = ab ? '▲' : '▼';
+    });
+    function nomeMenu(){
+      var a = document.querySelector('#app-switcher .app-switch-btn.active');
+      menuBtn.querySelector('.nome').textContent = a ? a.textContent.trim() : 'Menu';
+    }
+    setTimeout(nomeMenu, 0);
+
     function switchTo(view, persist){
       if(persist === undefined) persist = true;
+      setTimeout(nomeMenu, 0);
       if(!liberada(view)){
         var prim = Array.prototype.find.call(btns, function(b){ return liberada(b.getAttribute('data-view')); });
         if(!prim){ hideAll(); btns.forEach(function(b){ b.classList.remove('active'); }); return; }
@@ -6351,7 +6383,7 @@ updateFloatingScrollbar();
     }
 
     btns.forEach(function(btn){
-      btn.addEventListener('click', function(){ switchTo(btn.getAttribute('data-view')); });
+      btn.addEventListener('click', function(){ switchTo(btn.getAttribute('data-view')); fecharMenu(); });
     });
 
     // Garante que uma cópia salva do app sempre reabra na tela de Débitos —
