@@ -284,6 +284,10 @@
   #view-contas{position:fixed; top:0; left:0; right:0; bottom:0;}
   body.app-unlocked #view-contas{top:46px;}
   #view-contas iframe{width:100%; height:100%; border:0; display:block; background:#08090c;}
+  #view-bipagem, #view-equipe{position:fixed; top:0; left:0; right:0; bottom:0;}
+  body.app-unlocked #view-bipagem, body.app-unlocked #view-equipe{top:46px;}
+  #view-bipagem iframe, #view-equipe iframe{width:100%; height:100%; border:0; display:block; background:var(--bg);}
+  .app-switch-btn.bj-oculto{display:none !important;}
 </style>
 </head>
 <body>
@@ -296,6 +300,8 @@
   <button type="button" class="app-switch-btn" data-view="ficha">🧾 Ficha de Produção</button>
   <button type="button" class="app-switch-btn" data-view="analisador">🔍 Analisador DTF</button>
   <button type="button" class="app-switch-btn" data-view="contas">🛒 Contas ML / Shopee</button>
+  <button type="button" class="app-switch-btn" data-view="bipagem">📦 Bipagem</button>
+  <button type="button" class="app-switch-btn" data-view="equipe">👥 Equipe</button>
 </div>
 
 <div id="view-debitos">
@@ -327,14 +333,14 @@
       <div class="sub">Faça login pra acessar e salvar os débitos na nuvem.</div>
       <div class="auth-field">
         <label>E-mail</label>
-        <input type="email" id="auth-email" autocomplete="username">
+        <input type="text" id="auth-email" autocomplete="username" placeholder="e-mail ou usuário">
       </div>
       <div class="auth-field">
         <label>Senha</label>
         <input type="password" id="auth-password" autocomplete="current-password">
       </div>
       <div class="auth-actions">
-        <button class="ghost" id="btn-auth-signup">Criar conta</button>
+        <button class="ghost" id="btn-auth-signup" style="display:none">Criar conta</button>
         <button class="primary" id="btn-auth-signin">Entrar</button>
       </div>
       <div class="auth-msg" id="auth-msg"></div>
@@ -3636,6 +3642,12 @@ updateFloatingScrollbar();
 <div id="view-contas" style="display:none;">
   <iframe id="contas-iframe" title="Contas ML / Shopee"></iframe>
 </div>
+<div id="view-bipagem" style="display:none;">
+  <iframe id="bipagem-iframe" title="Bipagem" allow="camera; clipboard-write"></iframe>
+</div>
+<div id="view-equipe" style="display:none;">
+  <iframe id="equipe-iframe" title="Equipe"></iframe>
+</div>
 <div id="view-ficha" style="display:none;">
   <iframe id="ficha-iframe" title="Ficha de Produção" allow="clipboard-write"></iframe>
 </div>
@@ -6242,6 +6254,10 @@ updateFloatingScrollbar();
     var analisadorIframe = document.getElementById('analisador-iframe');
     var analisadorLoaded = false;
     var viewContas = document.getElementById('view-contas');
+    var viewBipagem = document.getElementById('view-bipagem');
+    var bipagemIframe = document.getElementById('bipagem-iframe');
+    var viewEquipe = document.getElementById('view-equipe');
+    var equipeIframe = document.getElementById('equipe-iframe');
     var contasIframe = document.getElementById('contas-iframe');
     var contasLoaded = false;
     var fichaIframe = document.getElementById('ficha-iframe');
@@ -6262,12 +6278,21 @@ updateFloatingScrollbar();
       viewFicha.style.display = 'none';
       viewAnalisador.style.display = 'none';
       viewContas.style.display = 'none';
+      viewBipagem.style.display = 'none';
+      viewEquipe.style.display = 'none';
     }
+    // abas liberadas para o usuário logado (a trava de verdade fica no banco)
+    function liberada(v){ var p = window.__bjPerm; return !p || !!p[v]; }
 
     var LAST_TAB_KEY = 'sbj_active_tab';
 
     function switchTo(view, persist){
       if(persist === undefined) persist = true;
+      if(!liberada(view)){
+        var prim = Array.prototype.find.call(btns, function(b){ return liberada(b.getAttribute('data-view')); });
+        if(!prim){ hideAll(); btns.forEach(function(b){ b.classList.remove('active'); }); return; }
+        view = prim.getAttribute('data-view'); persist = false;
+      }
       btns.forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-view')===view); });
       hideAll();
       if(view === 'entregas'){
@@ -6306,6 +6331,12 @@ updateFloatingScrollbar();
           analisadorIframe.src = 'analisador.html?v=' + Date.now();
           analisadorLoaded = true;
         }
+      } else if(view === 'bipagem'){
+        viewBipagem.style.display = 'block';
+        if(!bipagemIframe.getAttribute('src')){ bipagemIframe.src = 'bipagem.html?v=' + Date.now(); }
+      } else if(view === 'equipe'){
+        viewEquipe.style.display = 'block';
+        if(!equipeIframe.getAttribute('src')){ equipeIframe.src = 'equipe.html?v=' + Date.now(); }
       } else if(view === 'contas'){
         viewContas.style.display = 'block';
         if(!contasLoaded){
@@ -6329,6 +6360,17 @@ updateFloatingScrollbar();
 
     // Ao recarregar a página, reabre na mesma aba em que a pessoa estava
     // (em vez de sempre voltar pra Controle de Débitos).
+    window.__bjAplicarPermissoes = function(p){
+      window.__bjPerm = p;
+      btns.forEach(function(b){ b.classList.toggle('bj-oculto', !liberada(b.getAttribute('data-view'))); });
+      var ativo = document.querySelector('#app-switcher .app-switch-btn.active');
+      var v = ativo ? ativo.getAttribute('data-view') : 'debitos';
+      var salvo = null; try{ salvo = localStorage.getItem(LAST_TAB_KEY); }catch(e){}
+      if(bipagemIframe.getAttribute('src')) bipagemIframe.removeAttribute('src');
+      if(equipeIframe.getAttribute('src')) equipeIframe.removeAttribute('src');
+      switchTo(salvo && liberada(salvo) ? salvo : v, false);
+    };
+
     window.__restoreLastTab = function(){
       var saved;
       try{ saved = localStorage.getItem(LAST_TAB_KEY); }catch(e){ saved = null; }
@@ -7501,6 +7543,7 @@ updateFloatingScrollbar();
 
   function scheduleSave(){
     if(!supabaseClient || !currentSession) return;
+    if(window.__bjPerm && !window.__bjPerm.debitos) return;
     setSaveStatus('saving', 'Salvando…');
     clearTimeout(saveTimer);
     saveTimer = setTimeout(doSave, 1000);
@@ -7551,18 +7594,39 @@ updateFloatingScrollbar();
       });
   }
 
+  // Permissões por aba (tela Equipe). Admin vê tudo; o resto só o que foi liberado.
+  var MODULOS_BJ = ['debitos','entregas','sublimacao','estoque','ficha','analisador','contas','bipagem'];
+  function carregarPermissoes(session){
+    return supabaseClient.from('bj_perfis').select('admin,ativo,permissoes').eq('user_id', session.user.id).maybeSingle()
+      .then(function(res){
+        var p = {}, r = res && res.data;
+        if(res && res.error){ MODULOS_BJ.forEach(function(m){ p[m] = true; }); return p; }
+        if(!r || !r.ativo) return p;
+        MODULOS_BJ.forEach(function(m){ p[m] = r.admin || !!(r.permissoes && r.permissoes[m]); });
+        p.equipe = !!r.admin;
+        return p;
+      })
+      .catch(function(){ var p = {}; MODULOS_BJ.forEach(function(m){ p[m] = true; }); return p; });
+  }
+
   function onAuthenticated(session){
     currentSession = session;
-    hideAuthScreen();
-    setSaveStatus('saving', 'Carregando…');
-    return loadStateFromCloud().then(function(){
-      render();
-      setSaveStatus('saved', 'Sincronizado');
+    return carregarPermissoes(session).then(function(p){
+      window.__bjPerm = p;
+      hideAuthScreen();
+      if(window.__bjAplicarPermissoes) window.__bjAplicarPermissoes(p);
+      if(!p.debitos){ setSaveStatus('saved', ''); return; }
+      setSaveStatus('saving', 'Carregando…');
+      return loadStateFromCloud().then(function(){
+        render();
+        setSaveStatus('saved', 'Sincronizado');
+      });
     });
   }
 
   function onSignedOut(){
     currentSession = null;
+    window.__bjPerm = null;
     lastSavedSnapshot = null;
     showAuthScreen();
     showAuthForm('auth-form-signin');
@@ -7590,7 +7654,8 @@ updateFloatingScrollbar();
     if(!supabaseClient){ setAuthMsg('Sem conexão com a nuvem no momento.', 'err'); return; }
     var email = document.getElementById('auth-email').value.trim();
     var password = document.getElementById('auth-password').value;
-    if(!email || !password){ setAuthMsg('Preencha e-mail e senha.', 'err'); return; }
+    if(!email || !password){ setAuthMsg('Preencha usuário e senha.', 'err'); return; }
+    if(email.indexOf('@') < 0) email = email.toLowerCase() + '@bluejay.local';
     setAuthMsg('Entrando…', '');
     supabaseClient.auth.signInWithPassword({ email: email, password: password }).then(function(res){
       if(res.error){ setAuthMsg('Não foi possível entrar: '+res.error.message, 'err'); return; }
