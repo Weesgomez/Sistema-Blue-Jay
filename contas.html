@@ -74,6 +74,7 @@ button,input,select{font:inherit;color:inherit}
     <button class="tab on" data-t="geral">Visão geral</button>
     <button class="tab" data-t="pedidos">Pedidos</button>
     <button class="tab" data-t="entregas">Entregas<span class="badge z" id="b-ent">0</span></button>
+    <button class="tab" data-t="cancel">Cancelamentos<span class="badge z" id="b-can">0</span></button>
     <button class="tab" data-t="atend">Mensagens e reclamações<span class="badge z" id="b-at">0</span></button>
   </div>
   <div id="out"><div class="msg">Carregando dados…</div></div>
@@ -122,7 +123,9 @@ button,input,select{font:inherit;color:inherit}
   .tbl td[data-l]::before{content:attr(data-l) ": ";color:var(--mute);font-size:12px}
 }
 .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
-@media(max-width:900px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:900px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+@media(max-width:520px){.cards{grid-template-columns:minmax(0,1fr)!important}}
+button.c{font:inherit;color:inherit;width:100%}
 .c{background:var(--p);border:1px solid var(--line);border-radius:14px;padding:14px}
 .c h3{margin:0 0 8px;font-size:15px}
 .c .big{font-size:26px;font-weight:700}
@@ -154,6 +157,45 @@ const PED={paid:['Pago','ok'],cancelled:['Cancelado','bad'],partially_refunded:[
 const pill=(m,k)=>{const x=m[k]||[k||'—',''];return `<span class="pill ${x[1]}">${esc(x[0])}</span>`};
 const tipoNome=t=>TIPO[t]||(t?t:'Sem info');
 
+const POSTADO=new Set(['dropped_off','picked_up','in_hub','in_packing_list','out_for_delivery','in_transit','authorized_by_carrier']);
+const CANC_MOT={buyer_cancel_express:'Comprador cancelou',buyer_cancel:'Comprador cancelou',mediations:'Reclamação/mediação',shipment_not_delivered:'Não foi entregue',unknown:'Não informado',fraud:'Suspeita de fraude',seller_cancel:'Você cancelou',pack_splitted:'Divisão de pacote (ML)',expired:'Pagamento expirou'};
+const CANC_POR={buyer:'Comprador',seller:'Você',meli:'Mercado Livre'};
+// em que momento o pedido foi cancelado
+function classeCanc(p){
+  if(p.cancel_codigo==='pack_splitted'||p.envio_substatus==='pack_splitted') return 'interno';
+  const h=p.envio_hist||{};
+  if(p.envio_entregue_em||h.date_delivered||p.envio_status==='delivered') return 'entregue';
+  const sub=(h.substatus_history||[]).some(x=>POSTADO.has(x.substatus));
+  if(p.envio_postado_em||h.date_shipped||sub||['shipped','not_delivered'].includes(p.envio_status)) return 'caminho';
+  return 'antes';
+}
+function situacaoPacote(p){
+  const h=p.envio_hist||{};
+  if(h.date_returned||p.envio_substatus==='returned') return ['Voltou para você'+(h.date_returned?' em '+dt(h.date_returned):''),'ok'];
+  if(['returning_to_sender','returned_to_hub','returning_to_hub'].includes(p.envio_substatus)) return ['Voltando para você','warn'];
+  if(p.envio_status==='delivered') return ['Entregue ao comprador','ac'];
+  if(p.envio_status==='not_delivered') return ['Não entregue','bad'];
+  return ['—',''];
+}
+const SUB={printed:'Etiqueta impressa',ready_to_print:'Etiqueta a imprimir',buffered:'Em prazo de produção',invoice_pending:'Falta nota fiscal',dropped_off:'Postado na agência',picked_up:'Coletado',in_hub:'No centro do ML',in_packing_list:'Na lista de coleta do ML',ready_for_pickup:'Pronto p/ coleta',waiting_for_withdrawal:'Aguardando retirada'};
+const jaPostado=p=>POSTADO.has(p.envio_substatus||'');
+function rotuloEnvio(p){
+  if(p.envio_status==='ready_to_ship'||p.envio_status==='handling'||p.envio_status==='pending'){
+    if(jaPostado(p)) return ['Já postado · '+(SUB[p.envio_substatus]||p.envio_substatus),'ac'];
+    if(SUB[p.envio_substatus]) return [SUB[p.envio_substatus],'warn'];
+  }
+  const x=ENV[p.envio_status]; return x?[x[0],x[1]]:[p.envio_status||'Sem info',''];
+}
+const ini=d=>{const x=new Date(d);return new Date(x.getFullYear(),x.getMonth(),x.getDate()).getTime();};
+// prazo de postagem: atrasado / hoje / amanhã ou depois
+function prazoInfo(p){
+  if(!p.envio_prazo) return {k:'sem',txt:'Sem prazo informado',cls:''};
+  const pz=new Date(p.envio_prazo), hoje=ini(Date.now()), d=ini(pz), hora=pz.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  if(pz.getTime()<Date.now()||(p.envio_hist||{}).sla==='delayed') return {k:'atrasado',txt:'Atrasado · era até '+dt(pz),cls:'bad'};
+  if(d===hoje) return {k:'hoje',txt:'Postar hoje até '+hora,cls:'warn'};
+  if(d===hoje+86400000) return {k:'amanha',txt:'Amanhã até '+hora,cls:'ok'};
+  return {k:'depois',txt:'Até '+dt(pz),cls:'ok'};
+}
 let sb=null, data=null, per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 
@@ -188,15 +230,17 @@ function filtrar(a){ return mp==='todos'?a:a.filter(x=>x.marketplace===mp); }
 
 function desenhar(){
   if(!data) return;
-  const peds=filtrar(data.pedidos), validos=peds.filter(p=>p.status!=='cancelled');
+  const peds=filtrar(data.pedidos).filter(p=>!(p.status==='cancelled'&&classeCanc(p)==='interno')), validos=peds.filter(p=>p.status!=='cancelled');
   const contas=(data.contas||[]).map(c=>c.apelido).filter(Boolean).join(', ');
   $('#sub').textContent=`${contas||'Nenhuma conta'} · ${dia(data._de)} a ${dia(new Date(data._ate.getTime()-60000))}`;
   $('#sync').textContent=data.ultima_sync?`Atualizado automaticamente · última busca ${dt(data.ultima_sync)}`:'';
-  const pend=validos.filter(p=>p.envio_tipo!=='fulfillment'&&['ready_to_ship','handling','pending'].includes(p.envio_status));
+  const pend=validos.concat(filtrar(data.a_enviar_antigos||[])).filter(p=>p.envio_tipo!=='fulfillment'&&['ready_to_ship','handling','pending'].includes(p.envio_status)&&!jaPostado(p));
   const at=pendAtend();
-  $('#b-ent').textContent=pend.length; $('#b-ent').className='badge'+(pend.length?'':' z');
+  const atr=pend.filter(p=>prazoInfo(p).k==='atrasado').length;
+  $('#b-ent').textContent=atr?atr+' atrasado'+(atr>1?'s':''):pend.length; $('#b-ent').className='badge'+(atr?'':' z');
+  const nc=peds.filter(p=>p.status==='cancelled').length; $('#b-can').textContent=nc;
   $('#b-at').textContent=at; $('#b-at').className='badge'+(at?'':' z');
-  if(tab==='geral') geral(peds,validos); else if(tab==='pedidos') pedidos(peds); else if(tab==='entregas') entregas(validos,pend); else atend();
+  if(tab==='geral') geral(peds,validos); else if(tab==='pedidos') pedidos(peds); else if(tab==='entregas') entregas(validos,pend); else if(tab==='cancel') cancelamentos(peds); else atend();
 }
 
 function geral(peds,v){
@@ -236,15 +280,15 @@ function geral(peds,v){
   const ro=new ResizeObserver(draw); ro.observe(s);
 }
 
-function linhaPedido(p){
+function linhaPedido(p,comPrazo){
   const it=p.itens||[], q=it.reduce((a,i)=>a+(+i.qtd||0),0), i0=it[0]||{};
   return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td>
   <td class="full prod">${esc(i0.titulo||'—')}${it.length>1?` <span class="pill">+${it.length-1}</span>`:''}<small>${esc(i0.sku||'sem SKU')}${i0.variacao?' · '+esc(i0.variacao):''} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.pedido_id)}/detalhe" target="_blank" rel="noopener">#${esc(p.pedido_id)}</a></small></td>
   <td data-l="Qtd" class="r num">${int(q)}</td><td data-l="Total" class="r num">${brl(p.total)}</td><td data-l="Tarifa" class="r num">${brl(p.taxa_venda)}</td>
   <td data-l="Frete" class="r num">${p.frete==null?'—':brl(p.frete)}</td><td data-l="Líquido" class="r num"><b>${brl(p.liquido)}</b></td>
-  <td data-l="Envio">${esc(tipoNome(p.envio_tipo))}<br>${p.envio_status?pill(ENV,p.envio_status):''}</td><td data-l="Status">${pill(PED,p.status)}</td></tr>`;
+  <td data-l="Envio">${esc(tipoNome(p.envio_tipo))}<br>${comPrazo?(()=>{const z=prazoInfo(p);return `<span class="pill ${z.cls}">${esc(z.txt)}</span>`})():(()=>{const r=rotuloEnvio(p);return `<span class="pill ${r[1]}">${esc(r[0])}</span>`})()}</td><td data-l="Status">${pill(PED,p.status)}</td></tr>`;
 }
-function tabela(lista){ return `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th class="r">Qtd</th><th class="r">Total</th><th class="r">Tarifa</th><th class="r">Frete</th><th class="r">Líquido</th><th>Envio</th><th>Status</th></tr></thead><tbody>${lista.map(linhaPedido).join('')||'<tr><td class="full empty" colspan="9">Nenhum pedido.</td></tr>'}</tbody></table></div>`; }
+function tabela(lista,comPrazo){ return `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th class="r">Qtd</th><th class="r">Total</th><th class="r">Tarifa</th><th class="r">Frete</th><th class="r">Líquido</th><th>Envio</th><th>Status</th></tr></thead><tbody>${lista.map(p=>linhaPedido(p,comPrazo)).join('')||'<tr><td class="full empty" colspan="9">Nenhum pedido.</td></tr>'}</tbody></table></div>`; }
 
 function pedidos(peds){
   const q=busca.trim().toLowerCase();
@@ -256,15 +300,33 @@ function pedidos(peds){
 
 function entregas(v,pend){
   const grupos={};
-  v.forEach(p=>{const t=tipoNome(p.envio_tipo);(grupos[t]=grupos[t]||{n:0,st:{}}).n++;const s=(ENV[p.envio_status]||[p.envio_status||'Sem info'])[0];grupos[t].st[s]=(grupos[t].st[s]||0)+1;});
+  v.forEach(p=>{const t=tipoNome(p.envio_tipo);(grupos[t]=grupos[t]||{n:0,st:{}}).n++;const s=rotuloEnvio(p)[0];grupos[t].st[s]=(grupos[t].st[s]||0)+1;});
   const ordem=Object.entries(grupos).sort((a,b)=>b[1].n-a[1].n);
-  const porTipo={}; pend.forEach(p=>{const t=tipoNome(p.envio_tipo);(porTipo[t]=porTipo[t]||[]).push(p);});
+  const GR=[['atrasado','Atrasados','bad'],['hoje','Postar hoje','warn'],['amanha','Podem ir amanhã','ok'],['depois','Prazo mais para frente (produção)','ok'],['sem','Sem prazo informado','']];
+  const porPrazo={}; pend.forEach(p=>{const k=prazoInfo(p).k;(porPrazo[k]=porPrazo[k]||[]).push(p);});
   out.innerHTML=`<div class="cards">${ordem.map(([t,g])=>`<div class="c"><h3>${esc(t)}</h3><div class="big num">${int(g.n)}</div><ul>${Object.entries(g.st).sort((a,b)=>b[1]-a[1]).map(([s,n])=>`<li><span>${esc(s)}</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`).join('')||'<div class="empty">Sem pedidos no período.</div>'}</div>
-  <div class="panel"><h2>Precisam ser enviados<small>${int(pend.length)} pedidos</small></h2>
-  ${Object.entries(porTipo).map(([t,l])=>`<h2 style="font-size:14px;margin:14px 0 6px">${esc(t)} · ${int(l.length)}</h2>${tabela(l.sort((a,b)=>new Date(a.data_pedido)-new Date(b.data_pedido)))}`).join('')||'<div class="empty">Nada pendente de envio. 👍</div>'}
-  <p class="sync" style="margin-top:12px">O status de entrega dos pedidos antigos vai sendo completado a cada atualização automática.</p></div>`;
+  <div class="panel"><h2>Precisam ser enviados<small>${int(pend.length)} pedidos · separados pelo prazo de postagem do ML</small></h2>
+  <div class="cards" style="margin:4px 0 6px">${GR.filter(g=>porPrazo[g[0]]).map(g=>`<div class="c"><h3><span class="pill ${g[2]}">${esc(g[1])}</span></h3><div class="big num">${int(porPrazo[g[0]].length)}</div><ul>${Object.entries(porPrazo[g[0]].reduce((m,p)=>{const t=tipoNome(p.envio_tipo);m[t]=(m[t]||0)+1;return m;},{})).map(([t,n])=>`<li><span>${esc(t)}</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`).join('')}</div>
+  ${GR.filter(g=>porPrazo[g[0]]).map(g=>`<h2 style="font-size:14px;margin:16px 0 6px"><span class="pill ${g[2]}">${esc(g[1])}</span> ${int(porPrazo[g[0]].length)}</h2>${tabela(porPrazo[g[0]].sort((a,b)=>new Date(a.envio_prazo||a.data_pedido)-new Date(b.envio_prazo||b.data_pedido)),true)}`).join('')||'<div class="empty">Nada pendente de envio. 👍</div>'}
+  <p class="sync" style="margin-top:12px">O prazo vem do próprio Mercado Livre (data limite para postar). Pedidos que já foram postados e estão no centro ou na lista de coleta do ML não aparecem aqui.</p></div>`;
 }
 
+let cvis='antes';
+function cancelamentos(peds){
+  const c=peds.filter(p=>p.status==='cancelled');
+  const G=[['antes','Cancelado antes de enviar','O pacote não saiu daí. Sem perda de frete.','ac'],['caminho','Enviado e cancelado no caminho','Já tinha postado. Fique de olho na volta do pacote.','bad'],['entregue','Cancelado depois de entregue','Devolução ou reclamação depois da entrega.','warn']];
+  const by={antes:[],caminho:[],entregue:[]}; c.forEach(p=>{const k=classeCanc(p); if(by[k]) by[k].push(p);});
+  const soma=l=>l.reduce((s,p)=>s+(+p.total||0),0);
+  const l=by[cvis].sort((a,b)=>new Date(b.cancelado_em||b.data_pedido)-new Date(a.cancelado_em||a.data_pedido));
+  out.innerHTML=`<div class="cards" style="grid-template-columns:repeat(3,minmax(0,1fr))">${G.map(g=>`<button class="c" data-cv="${g[0]}" style="text-align:left;cursor:pointer;${cvis===g[0]?'border-color:var(--ac);box-shadow:inset 0 -3px 0 var(--ac)':''}"><h3><span class="pill ${g[3]}">${esc(g[1])}</span></h3><div class="big num">${int(by[g[0]].length)}</div><ul><li><span>Valor dos pedidos</span><b class="num">${brl(soma(by[g[0]]))}</b></li><li><span>${esc(g[2])}</span></li></ul></button>`).join('')}</div>
+  <div class="panel"><h2>${esc(G.find(g=>g[0]===cvis)[1])}<small>${int(l.length)} pedidos</small></h2>
+  ${l.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Cancelado em</th><th>Produto</th><th class="r">Valor</th><th>Envio</th><th>Motivo</th>${cvis!=='antes'?'<th>Postado em</th><th>Pacote</th>':''}</tr></thead><tbody>${l.map(p=>{const i0=(p.itens||[])[0]||{};const sp=situacaoPacote(p);const h=p.envio_hist||{};
+    return `<tr><td data-l="Cancelado" class="num">${dt(p.cancelado_em)}</td><td class="full prod">${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · pedido em ${dt(p.data_pedido)} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.pedido_id)}/detalhe" target="_blank" rel="noopener">#${esc(p.pedido_id)}</a></small></td>
+    <td data-l="Valor" class="r num">${brl(p.total)}</td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Motivo">${esc(CANC_MOT[p.cancel_codigo]||p.cancel_codigo||'—')}<br><small style="color:var(--mute)">por ${esc(CANC_POR[p.cancel_por]||p.cancel_por||'—')}</small></td>
+    ${cvis!=='antes'?`<td data-l="Postado" class="num">${dt(p.envio_postado_em||h.date_shipped)}</td><td data-l="Pacote"><span class="pill ${sp[1]}">${esc(sp[0])}</span></td>`:''}</tr>`;}).join('')}</tbody></table></div>`:'<div class="empty">Nenhum pedido aqui no período.</div>'}
+  <p class="sync" style="margin-top:12px">Ajustes internos do Mercado Livre (divisão de pacote) não contam como cancelamento. Pedidos cancelados mais antigos vão sendo conferidos a cada atualização.</p></div>`;
+  out.querySelectorAll('[data-cv]').forEach(b=>b.addEventListener('click',()=>{cvis=b.dataset.cv;cancelamentos(peds);}));
+}
 function convs(){
   const m=new Map();
   filtrar(data.mensagens).filter(x=>x.tipo==='pos_venda').forEach(x=>{const c=m.get(x.pedido_id)||{id:x.pedido_id,mp:x.marketplace,msgs:[]};c.msgs.push(x);m.set(x.pedido_id,c);});
