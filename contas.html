@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Contas · Marketplaces</title>
+<style>
+/* VOICE: painel de operação, direto. IDEA: mesa de controle das contas ML/Shopee.
+   PICTURE: faturamento por dia + números do período. COLOUR/TYPE: mesmo azul/escuro do Blue Jay, sistema.
+   LAYOUT: barra de período no topo, abas internas, tabelas que viram cartões no celular. */
+:root{color-scheme:dark;--bg:#08090c;--p:#131519;--p2:#191c22;--p3:#1f232b;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.14);
+--ink:#eef1f7;--soft:#9aa2b1;--mute:#666e7d;--ac:#3b82f6;--ac2:#22d3ee;--acbg:rgba(59,130,246,.14);
+--ok:#22c55e;--okbg:rgba(34,197,94,.13);--bad:#f43f5e;--badbg:rgba(244,63,94,.13);--warn:#f59e0b;--warnbg:rgba(245,158,11,.14);--ml:#ffe600;
+--font:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+:root[data-theme=light]{color-scheme:light;--bg:#EEF1F8;--p:#fff;--p2:#f5f7fb;--p3:#eceff6;--line:rgba(15,23,42,.08);--line2:rgba(15,23,42,.16);
+--ink:#0f172a;--soft:#475569;--mute:#94a3b8;--acbg:rgba(59,130,246,.10)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font);overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.wrap{max-width:1240px;margin:0 auto;padding:18px clamp(12px,3vw,28px) 60px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;margin-bottom:14px}
+.top h1{font-size:22px;margin:0;line-height:1.2}
+.top p{margin:2px 0 0;color:var(--soft);font-size:13px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.seg{display:flex;flex-wrap:wrap;background:var(--p);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
+.seg button{border:0;background:none;padding:7px 12px;border-radius:7px;color:var(--soft);cursor:pointer;font-size:14px;min-height:36px}
+.seg button.on{background:var(--p3);color:var(--ink);box-shadow:inset 0 -2px 0 var(--ac)}
+.seg button:disabled{opacity:.45;cursor:not-allowed}
+.btn{border:1px solid var(--line2);background:var(--p);border-radius:10px;padding:8px 14px;cursor:pointer;min-height:40px}
+.btn:hover{border-color:var(--ac)}
+.btn:focus-visible,.seg button:focus-visible,.tab:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.sync{font-size:12px;color:var(--mute)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:6px 0 18px;overflow-x:auto}
+.tab{flex:none;border:0;background:none;padding:11px 14px;color:var(--soft);cursor:pointer;white-space:nowrap;border-bottom:2px solid transparent;min-height:44px}
+.tab.on{color:var(--ink);border-color:var(--ac)}
+.badge{display:inline-block;min-width:20px;padding:0 6px;margin-left:6px;border-radius:99px;background:var(--bad);color:#fff;font-size:12px;font-weight:700;text-align:center}
+.badge.z{background:var(--p3);color:var(--soft)}
+.msg{padding:40px 20px;text-align:center;color:var(--soft)}
+.msg.err{color:var(--bad)}
+</style>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>Contas · Mercado Livre e Shopee</h1>
+      <p id="sub">Carregando…</p>
+    </div>
+    <div class="bar">
+      <div class="seg" id="mp">
+        <button data-mp="todos" class="on">Todos</button>
+        <button data-mp="ml">Mercado Livre</button>
+        <button data-mp="shopee" disabled title="Aguardando aprovação da Shopee">Shopee (em breve)</button>
+      </div>
+      <button class="btn" id="reload" title="Buscar os dados mais recentes">↻ Atualizar</button>
+    </div>
+  </div>
+  <div class="bar" style="justify-content:space-between;margin-bottom:6px">
+    <div class="seg" id="per">
+      <button data-p="hoje">Hoje</button>
+      <button data-p="7">7 dias</button>
+      <button data-p="30" class="on">30 dias</button>
+      <button data-p="mes">Este mês</button>
+      <button data-p="mespass">Mês passado</button>
+      <button data-p="60">60 dias</button>
+    </div>
+    <span class="sync" id="sync"></span>
+  </div>
+  <div class="tabs" role="tablist">
+    <button class="tab on" data-t="geral">Visão geral</button>
+    <button class="tab" data-t="pedidos">Pedidos</button>
+    <button class="tab" data-t="entregas">Entregas<span class="badge z" id="b-ent">0</span></button>
+    <button class="tab" data-t="atend">Mensagens e reclamações<span class="badge z" id="b-at">0</span></button>
+  </div>
+  <div id="out"><div class="msg">Carregando dados…</div></div>
+</div>
+
+<style>
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+@media(max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.k{background:var(--p);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.k span{display:block;color:var(--soft);font-size:13px}
+.k b{display:block;font-size:clamp(20px,2.6vw,28px);line-height:1.2;margin-top:4px}
+.k small{color:var(--mute);font-size:12px}
+.k.main{background:linear-gradient(135deg,rgba(59,130,246,.22),rgba(34,211,238,.08));border-color:rgba(59,130,246,.35)}
+.k.pos b{color:var(--ok)}.k.neg b{color:var(--bad)}
+.grid2{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px}
+@media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--p);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.panel h2{font-size:16px;margin:0 0 12px}
+.panel h2 small{color:var(--mute);font-weight:400;font-size:13px;margin-left:6px}
+.fig{position:relative;height:260px}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.rows .r{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.rows .r:last-child{border:0}
+.meter{grid-column:1/-1;height:6px;background:var(--p3);border-radius:99px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--ac);border-radius:99px}
+.rows .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rows .t small{color:var(--mute)}
+</style>
+
+<style>
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center}
+.tools input{flex:1 1 240px;background:var(--p);border:1px solid var(--line2);border-radius:10px;padding:10px 12px;font-size:16px}
+.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{text-align:left;color:var(--soft);font-weight:600;font-size:12px;padding:8px;border-bottom:1px solid var(--line2);white-space:nowrap}
+.tbl td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl td.r,.tbl th.r{text-align:right}
+.tbl tr:hover td{background:var(--p2)}
+.tbl a{color:var(--ac2);text-decoration:none}.tbl a:hover{text-decoration:underline}
+.pill{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:600;white-space:nowrap;background:var(--p3);color:var(--soft)}
+.pill.ok{background:var(--okbg);color:var(--ok)}.pill.bad{background:var(--badbg);color:var(--bad)}.pill.warn{background:var(--warnbg);color:var(--warn)}.pill.ac{background:var(--acbg);color:var(--ac)}
+.prod small{display:block;color:var(--mute)}
+.more{display:block;margin:12px auto 0}
+@media(max-width:700px){
+  .tbl thead{display:none}.tbl tr{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .tbl td{border:0;padding:2px 0}.tbl td.full{grid-column:1/-1}.tbl td.r{text-align:left}
+  .tbl td[data-l]::before{content:attr(data-l) ": ";color:var(--mute);font-size:12px}
+}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+@media(max-width:900px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.c{background:var(--p);border:1px solid var(--line);border-radius:14px;padding:14px}
+.c h3{margin:0 0 8px;font-size:15px}
+.c .big{font-size:26px;font-weight:700}
+.c ul{list-style:none;margin:8px 0 0;padding:0;font-size:13px;color:var(--soft)}
+.c li{display:flex;justify-content:space-between;padding:2px 0}
+.conv{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px;background:var(--p2)}
+.conv.pend{border-color:rgba(244,63,94,.45)}
+.conv header{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:13px;color:var(--soft)}
+.bub{padding:6px 10px;border-radius:10px;margin:4px 0;max-width:85%;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.bub.cli{background:var(--p3)}.bub.ven{background:var(--acbg);margin-left:auto}
+.bub small{display:block;color:var(--mute);font-size:11px}
+.empty{color:var(--mute);padding:10px 0}
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+{
+const AUTH_URL='https://rvmbsqrmrkhegdophfpu.supabase.co', AUTH_KEY='sb_publishable_87-6Lrr7F59aAl1KT_AV2w_WLl6C9of';
+const API='https://hanrfddtnqsveyxzqblx.supabase.co/functions/v1/mp-dados';
+const $=s=>document.querySelector(s), out=$('#out');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const brl=v=>(Number(v)||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const int=v=>(Number(v)||0).toLocaleString('pt-BR');
+const dt=s=>s?new Date(s).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+const dia=d=>`${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}`;
+const TIPO={self_service:'Flex',xd_drop_off:'Agência',drop_off:'Agência',cross_docking:'Coleta',fulfillment:'Full',default:'Mercado Envios',turbo:'Turbo'};
+const ENV={pending:['Pendente','warn'],handling:['Em preparação','warn'],ready_to_ship:['Pronto p/ enviar','warn'],shipped:['A caminho','ac'],delivered:['Entregue','ok'],not_delivered:['Não entregue','bad'],cancelled:['Cancelado','bad']};
+const PED={paid:['Pago','ok'],cancelled:['Cancelado','bad'],partially_refunded:['Reemb. parcial','warn'],confirmed:['Confirmado','ac'],payment_required:['Aguardando pgto','warn']};
+const pill=(m,k)=>{const x=m[k]||[k||'—',''];return `<span class="pill ${x[1]}">${esc(x[0])}</span>`};
+const tipoNome=t=>TIPO[t]||(t?t:'Sem info');
+
+let sb=null, data=null, per='30', mp='todos', tab='geral', busca='', lim=100;
+try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
+
+// segue o tema claro/escuro do Blue Jay
+function tema(){ try{ const t=parent.document.documentElement.getAttribute('data-theme'); t?document.documentElement.setAttribute('data-theme',t):document.documentElement.removeAttribute('data-theme'); }catch(e){} }
+tema(); try{ new MutationObserver(tema).observe(parent.document.documentElement,{attributes:true,attributeFilter:['data-theme']}); }catch(e){}
+
+function periodo(){
+  const h=new Date(), ini=new Date(h.getFullYear(),h.getMonth(),h.getDate());
+  let de=ini, ate=new Date(h.getTime()+60000);
+  if(per==='hoje'){} else if(per==='mes'){de=new Date(h.getFullYear(),h.getMonth(),1);}
+  else if(per==='mespass'){de=new Date(h.getFullYear(),h.getMonth()-1,1);ate=new Date(h.getFullYear(),h.getMonth(),1);}
+  else {de=new Date(ini.getTime()-(Number(per)-1)*86400000);}
+  return {de,ate};
+}
+
+async function carregar(){
+  out.innerHTML='<div class="msg">Carregando dados…</div>';
+  if(!sb){out.innerHTML='<div class="msg err">Não foi possível carregar a conexão. Recarregue a página.</div>';return;}
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session){out.innerHTML='<div class="msg err">Faça login no Blue Jay para ver esta aba.</div>';return;}
+  const {de,ate}=periodo();
+  try{
+    const r=await fetch(`${API}?de=${encodeURIComponent(de.toISOString())}&ate=${encodeURIComponent(ate.toISOString())}`,{headers:{Authorization:'Bearer '+session.access_token}});
+    const j=await r.json();
+    if(!r.ok){out.innerHTML=`<div class="msg err">${esc(j.erro||'Erro ao carregar')}</div>`;return;}
+    data=j; data._de=de; data._ate=ate; lim=100; desenhar();
+  }catch(e){ out.innerHTML='<div class="msg err">Sem conexão com o servidor. Tente “Atualizar”.</div>'; }
+}
+
+function filtrar(a){ return mp==='todos'?a:a.filter(x=>x.marketplace===mp); }
+
+function desenhar(){
+  if(!data) return;
+  const peds=filtrar(data.pedidos), validos=peds.filter(p=>p.status!=='cancelled');
+  const contas=(data.contas||[]).map(c=>c.apelido).filter(Boolean).join(', ');
+  $('#sub').textContent=`${contas||'Nenhuma conta'} · ${dia(data._de)} a ${dia(new Date(data._ate.getTime()-60000))}`;
+  $('#sync').textContent=data.ultima_sync?`Atualizado automaticamente · última busca ${dt(data.ultima_sync)}`:'';
+  const pend=validos.filter(p=>p.envio_tipo!=='fulfillment'&&['ready_to_ship','handling','pending'].includes(p.envio_status));
+  const at=pendAtend();
+  $('#b-ent').textContent=pend.length; $('#b-ent').className='badge'+(pend.length?'':' z');
+  $('#b-at').textContent=at; $('#b-at').className='badge'+(at?'':' z');
+  if(tab==='geral') geral(peds,validos); else if(tab==='pedidos') pedidos(peds); else if(tab==='entregas') entregas(validos,pend); else atend();
+}
+
+function geral(peds,v){
+  const fat=v.reduce((s,p)=>s+(+p.total||0),0), tx=v.reduce((s,p)=>s+(+p.taxa_venda||0),0), fr=v.reduce((s,p)=>s+(+p.frete||0),0);
+  const liq=fat-tx-fr, canc=peds.length-v.length, un=v.reduce((s,p)=>s+(p.itens||[]).reduce((a,i)=>a+(+i.qtd||0),0),0);
+  const semFrete=v.filter(p=>p.frete==null&&p.envio_tipo!=='self_service').length;
+  out.innerHTML=`
+  <div class="kpis">
+    <div class="k main"><span>Faturamento</span><b class="num">${brl(fat)}</b><small>${int(v.length)} pedidos pagos</small></div>
+    <div class="k pos"><span>Líquido (sem custo do produto)</span><b class="num">${brl(liq)}</b><small>${fat?Math.round(liq/fat*100):0}% do faturamento</small></div>
+    <div class="k"><span>Ticket médio</span><b class="num">${brl(v.length?fat/v.length:0)}</b><small>${int(un)} peças vendidas</small></div>
+    <div class="k neg"><span>Cancelados</span><b class="num">${int(canc)}</b><small>${peds.length?Math.round(canc/peds.length*100):0}% dos pedidos</small></div>
+    <div class="k"><span>Tarifas de venda</span><b class="num">${brl(tx)}</b><small>${fat?(tx/fat*100).toFixed(1):0}% do faturamento</small></div>
+    <div class="k"><span>Frete pago por você</span><b class="num">${brl(fr)}</b><small>${semFrete?`${int(semFrete)} pedidos ainda sem valor de frete`:'Flex não entra aqui'}</small></div>
+    <div class="k"><span>Reclamações abertas</span><b class="num">${int(filtrar(data.reclamacoes).length)}</b><small>devoluções e mediações</small></div>
+    <div class="k"><span>Conversas sem resposta</span><b class="num">${int(convs().filter(c=>c.pend).length)}</b><small>pós-venda, últimos 15 dias</small></div>
+  </div>
+  <div class="grid2">
+    <div class="panel"><h2>Faturamento por dia<small>pedidos pagos</small></h2><div class="fig"><svg id="ch"></svg></div></div>
+    <div class="panel"><h2>Mais vendidos<small>por peças</small></h2><div class="rows" id="top"></div></div>
+  </div>`;
+  // ranking por SKU/título
+  const m=new Map();
+  v.forEach(p=>(p.itens||[]).forEach(i=>{const k=i.sku||i.titulo||'?';const o=m.get(k)||{k,t:i.titulo,q:0,f:0};o.q+=+i.qtd||0;o.f+=(+i.preco||0)*(+i.qtd||0);m.set(k,o);}));
+  const top=[...m.values()].sort((a,b)=>b.q-a.q).slice(0,10), mx=top[0]?.q||1;
+  $('#top').innerHTML=top.length?top.map(o=>`<div class="r"><div class="t" title="${esc(o.t)}">${esc(o.k)}<br><small>${esc(o.t)}</small></div><div class="num">${int(o.q)} un · ${brl(o.f)}</div><div class="meter"><i style="width:${o.q/mx*100}%"></i></div></div>`).join(''):'<div class="empty">Sem vendas no período.</div>';
+  // série diária
+  const dias=[]; for(let d=new Date(data._de);d<data._ate;d=new Date(d.getFullYear(),d.getMonth(),d.getDate()+1)) dias.push({d,v:0,n:0});
+  v.forEach(p=>{const x=new Date(p.data_pedido);const o=dias.find(z=>z.d.getFullYear()===x.getFullYear()&&z.d.getMonth()===x.getMonth()&&z.d.getDate()===x.getDate());if(o){o.v+=+p.total||0;o.n++;}});
+  const s=$('#ch');
+  const draw=()=>{const W=s.clientWidth,H=s.clientHeight;if(!W)return;const pl=8,pb=22,pt=22,mxv=Math.max(1,...dias.map(z=>z.v));
+    const bw=(W-pl*2)/dias.length, step=Math.ceil(dias.length/(W<520?5:10));
+    let g='';[0.5,1].forEach(f=>{const y=pt+(H-pt-pb)*(1-f);g+=`<line x1="${pl}" x2="${W-pl}" y1="${y}" y2="${y}" stroke="var(--line2)" stroke-dasharray="3 4"/><text x="${W-pl}" y="${y-4}" text-anchor="end" font-size="11" fill="var(--soft)" stroke="var(--p)" stroke-width="4" paint-order="stroke">${esc(brl(mxv*f).replace(',00',''))}</text>`;});
+    dias.forEach((z,i)=>{const h=(H-pt-pb)*z.v/mxv, x=pl+i*bw;g+=`<rect x="${x+bw*.15}" y="${H-pb-h}" width="${Math.max(1,bw*.7)}" height="${h}" rx="3" fill="var(--ac)"><title>${dia(z.d)}: ${brl(z.v)} · ${z.n} pedidos</title></rect>`;
+      if(i%step===0) g+=`<text x="${x+bw/2}" y="${H-6}" text-anchor="middle" font-size="11" fill="var(--mute)">${dia(z.d)}</text>`;});
+    s.innerHTML=g;};
+  const ro=new ResizeObserver(draw); ro.observe(s);
+}
+
+function linhaPedido(p){
+  const it=p.itens||[], q=it.reduce((a,i)=>a+(+i.qtd||0),0), i0=it[0]||{};
+  return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td>
+  <td class="full prod">${esc(i0.titulo||'—')}${it.length>1?` <span class="pill">+${it.length-1}</span>`:''}<small>${esc(i0.sku||'sem SKU')}${i0.variacao?' · '+esc(i0.variacao):''} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.pedido_id)}/detalhe" target="_blank" rel="noopener">#${esc(p.pedido_id)}</a></small></td>
+  <td data-l="Qtd" class="r num">${int(q)}</td><td data-l="Total" class="r num">${brl(p.total)}</td><td data-l="Tarifa" class="r num">${brl(p.taxa_venda)}</td>
+  <td data-l="Frete" class="r num">${p.frete==null?'—':brl(p.frete)}</td><td data-l="Líquido" class="r num"><b>${brl(p.liquido)}</b></td>
+  <td data-l="Envio">${esc(tipoNome(p.envio_tipo))}<br>${p.envio_status?pill(ENV,p.envio_status):''}</td><td data-l="Status">${pill(PED,p.status)}</td></tr>`;
+}
+function tabela(lista){ return `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th class="r">Qtd</th><th class="r">Total</th><th class="r">Tarifa</th><th class="r">Frete</th><th class="r">Líquido</th><th>Envio</th><th>Status</th></tr></thead><tbody>${lista.map(linhaPedido).join('')||'<tr><td class="full empty" colspan="9">Nenhum pedido.</td></tr>'}</tbody></table></div>`; }
+
+function pedidos(peds){
+  const q=busca.trim().toLowerCase();
+  const l=q?peds.filter(p=>[p.pedido_id,p.comprador,...(p.itens||[]).flatMap(i=>[i.titulo,i.sku])].join(' ').toLowerCase().includes(q)):peds;
+  out.innerHTML=`<div class="panel"><div class="tools"><input id="q" type="search" placeholder="Buscar por produto, SKU, nº do pedido ou comprador" value="${esc(busca)}"><span class="sync">${int(l.length)} pedidos</span></div>${tabela(l.slice(0,lim))}${l.length>lim?`<button class="btn more" id="mais">Mostrar mais (${int(l.length-lim)} restantes)</button>`:''}</div>`;
+  const i=$('#q'); i.addEventListener('input',()=>{busca=i.value;lim=100;pedidos(peds);const n=$('#q');n.focus();n.setSelectionRange(n.value.length,n.value.length);});
+  const m=$('#mais'); if(m) m.addEventListener('click',()=>{lim+=200;pedidos(peds);});
+}
+
+function entregas(v,pend){
+  const grupos={};
+  v.forEach(p=>{const t=tipoNome(p.envio_tipo);(grupos[t]=grupos[t]||{n:0,st:{}}).n++;const s=(ENV[p.envio_status]||[p.envio_status||'Sem info'])[0];grupos[t].st[s]=(grupos[t].st[s]||0)+1;});
+  const ordem=Object.entries(grupos).sort((a,b)=>b[1].n-a[1].n);
+  const porTipo={}; pend.forEach(p=>{const t=tipoNome(p.envio_tipo);(porTipo[t]=porTipo[t]||[]).push(p);});
+  out.innerHTML=`<div class="cards">${ordem.map(([t,g])=>`<div class="c"><h3>${esc(t)}</h3><div class="big num">${int(g.n)}</div><ul>${Object.entries(g.st).sort((a,b)=>b[1]-a[1]).map(([s,n])=>`<li><span>${esc(s)}</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`).join('')||'<div class="empty">Sem pedidos no período.</div>'}</div>
+  <div class="panel"><h2>Precisam ser enviados<small>${int(pend.length)} pedidos</small></h2>
+  ${Object.entries(porTipo).map(([t,l])=>`<h2 style="font-size:14px;margin:14px 0 6px">${esc(t)} · ${int(l.length)}</h2>${tabela(l.sort((a,b)=>new Date(a.data_pedido)-new Date(b.data_pedido)))}`).join('')||'<div class="empty">Nada pendente de envio. 👍</div>'}
+  <p class="sync" style="margin-top:12px">O status de entrega dos pedidos antigos vai sendo completado a cada atualização automática.</p></div>`;
+}
+
+function convs(){
+  const m=new Map();
+  filtrar(data.mensagens).filter(x=>x.tipo==='pos_venda').forEach(x=>{const c=m.get(x.pedido_id)||{id:x.pedido_id,mp:x.marketplace,msgs:[]};c.msgs.push(x);m.set(x.pedido_id,c);});
+  return [...m.values()].map(c=>{c.msgs.sort((a,b)=>new Date(a.data_msg)-new Date(b.data_msg));const u=c.msgs[c.msgs.length-1];c.pend=u&&u.de==='comprador';c.ult=u?.data_msg;return c;}).sort((a,b)=>(b.pend-a.pend)||new Date(b.ult)-new Date(a.ult));
+}
+function pendAtend(){ return convs().filter(c=>c.pend).length+filtrar(data.mensagens).filter(x=>x.tipo==='pergunta'&&!x.respondida).length+filtrar(data.reclamacoes).length; }
+
+function atend(){
+  const rec=filtrar(data.reclamacoes), cv=convs(), perg=filtrar(data.mensagens).filter(x=>x.tipo==='pergunta'&&!x.respondida);
+  const RT={returns:'Devolução',mediations:'Mediação',fulfillment:'Full',cancel_purchase:'Cancelamento'};
+  out.innerHTML=`
+  <div class="panel"><h2>Reclamações abertas<small>${int(rec.length)}</small></h2>
+  ${rec.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Aberta em</th><th>Tipo</th><th>Situação</th><th>Pedido</th><th>Prazo</th></tr></thead><tbody>${rec.map(r=>`<tr><td data-l="Aberta" class="num">${dt(r.data_abertura)}</td><td data-l="Tipo"><span class="pill ${r.tipo==='mediations'?'bad':'warn'}">${esc(RT[r.tipo]||r.tipo)}</span></td><td data-l="Situação">${esc(/dispute/.test(r.status)?'Em mediação com o ML':'Aguardando você')}</td><td data-l="Pedido"><a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(r.pedido_id)}/detalhe" target="_blank" rel="noopener">#${esc(r.pedido_id)}</a></td><td data-l="Prazo" class="num">${r.prazo?dt(r.prazo):'—'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Nenhuma reclamação aberta. 👍</div>'}</div>
+  <div class="panel"><h2>Perguntas sem resposta<small>${int(perg.length)}</small></h2>
+  ${perg.length?perg.map(q=>`<div class="conv pend"><header><span>${dt(q.data_msg)} · anúncio ${esc(q.item_id)}</span><a href="https://www.mercadolivre.com.br/perguntas/vendedor" target="_blank" rel="noopener" style="color:var(--ac2)">Responder no ML ↗</a></header><div class="bub cli">${esc(q.texto)}</div></div>`).join(''):'<div class="empty">Nenhuma pergunta esperando resposta. 👍</div>'}</div>
+  <div class="panel"><h2>Conversas pós-venda<small>últimos 15 dias · em vermelho as que esperam resposta</small></h2>
+  ${cv.length?cv.map(c=>`<div class="conv ${c.pend?'pend':''}"><header><span>${c.pend?'<span class="pill bad">Esperando você</span> ':'<span class="pill ok">Respondida</span> '}Pedido #${esc(c.id)} · ${dt(c.ult)}</span><a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(c.id)}/detalhe" target="_blank" rel="noopener" style="color:var(--ac2)">Abrir no ML ↗</a></header>${c.msgs.slice(-6).map(x=>`<div class="bub ${x.de==='comprador'?'cli':'ven'}">${esc(x.texto)}<small>${x.de==='comprador'?'Comprador':'Você'} · ${dt(x.data_msg)}</small></div>`).join('')}</div>`).join(''):'<div class="empty">Nenhuma conversa nos últimos 15 dias.</div>'}
+  <p class="sync">Aparecem aqui as conversas que estavam não lidas quando o sistema buscou. Para responder, use “Abrir no ML”.</p></div>`;
+}
+
+document.querySelectorAll('#per button').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('#per button').forEach(x=>x.classList.toggle('on',x===b));per=b.dataset.p;carregar();}));
+document.querySelectorAll('#mp button').forEach(b=>b.addEventListener('click',()=>{if(b.disabled)return;document.querySelectorAll('#mp button').forEach(x=>x.classList.toggle('on',x===b));mp=b.dataset.mp;desenhar();}));
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));tab=b.dataset.t;lim=100;desenhar();}));
+$('#reload').addEventListener('click',carregar);
+setInterval(()=>{ if(!document.hidden && tab!=='pedidos') carregar(); }, 5*60*1000);
+carregar();
+}
+</script>
+</body>
+</html>

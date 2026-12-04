@@ -281,6 +281,9 @@
   #view-analisador{position:fixed; top:0; left:0; right:0; bottom:0;}
   body.app-unlocked #view-analisador{top:46px;}
   #view-analisador iframe{width:100%; height:100%; border:0; display:block; background:#0b0b0c;}
+  #view-contas{position:fixed; top:0; left:0; right:0; bottom:0;}
+  body.app-unlocked #view-contas{top:46px;}
+  #view-contas iframe{width:100%; height:100%; border:0; display:block; background:#08090c;}
 </style>
 </head>
 <body>
@@ -292,6 +295,7 @@
   <button type="button" class="app-switch-btn" data-view="estoque">📦 Controle de Estoque</button>
   <button type="button" class="app-switch-btn" data-view="ficha">🧾 Ficha de Produção</button>
   <button type="button" class="app-switch-btn" data-view="analisador">🔍 Analisador DTF</button>
+  <button type="button" class="app-switch-btn" data-view="contas">🛒 Contas ML / Shopee</button>
 </div>
 
 <div id="view-debitos">
@@ -3629,6 +3633,9 @@ updateFloatingScrollbar();
 <div id="view-analisador" style="display:none;">
   <iframe id="analisador-iframe" title="Analisador DTF"></iframe>
 </div>
+<div id="view-contas" style="display:none;">
+  <iframe id="contas-iframe" title="Contas ML / Shopee"></iframe>
+</div>
 <div id="view-ficha" style="display:none;">
   <iframe id="ficha-iframe" title="Ficha de Produção" allow="clipboard-write"></iframe>
 </div>
@@ -6234,6 +6241,9 @@ updateFloatingScrollbar();
     var viewAnalisador = document.getElementById('view-analisador');
     var analisadorIframe = document.getElementById('analisador-iframe');
     var analisadorLoaded = false;
+    var viewContas = document.getElementById('view-contas');
+    var contasIframe = document.getElementById('contas-iframe');
+    var contasLoaded = false;
     var fichaIframe = document.getElementById('ficha-iframe');
     var fichaLoaded = false;
     var iframe = document.getElementById('entregas-iframe');
@@ -6251,6 +6261,7 @@ updateFloatingScrollbar();
       viewEstoque.style.display = 'none';
       viewFicha.style.display = 'none';
       viewAnalisador.style.display = 'none';
+      viewContas.style.display = 'none';
     }
 
     var LAST_TAB_KEY = 'sbj_active_tab';
@@ -6294,6 +6305,12 @@ updateFloatingScrollbar();
         if(!analisadorLoaded){
           analisadorIframe.src = 'analisador.html?v=' + Date.now();
           analisadorLoaded = true;
+        }
+      } else if(view === 'contas'){
+        viewContas.style.display = 'block';
+        if(!contasLoaded){
+          contasIframe.src = 'contas.html?v=' + Date.now();
+          contasLoaded = true;
         }
       } else {
         viewDebitos.style.display = '';
