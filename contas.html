@@ -153,6 +153,8 @@ button.c{font:inherit;color:inherit;width:100%}
 .wf .fin.ruim{background:var(--badbg);color:var(--bad)}
 .form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:end}
 @media(max-width:700px){.form{grid-template-columns:minmax(0,1fr)}}
+.form.f3{grid-template-columns:minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,.8fr)}
+@media(max-width:700px){.form.f3{grid-template-columns:minmax(0,1fr)}}
 .form label{display:block;font-size:13px;color:var(--soft);margin-bottom:4px}
 .in{width:100%;background:var(--p2);border:1px solid var(--line2);border-radius:9px;padding:9px 10px;font-size:16px}
 .in.cst{max-width:120px;text-align:right}
@@ -229,7 +231,7 @@ function mapaCustos(){
   const ex=new Map(), regras=[];
   (data.custos||[]).forEach(c=>{
     const k=c.sku.trim();
-    if(/^titulo:/i.test(k)){ const palavras=semAcento(k.slice(7)).split(/\s+/).filter(Boolean).map(w=>w.split('/')); regras.push({t:palavras,n:100*palavras.length+k.length,c:+c.custo}); }
+    if(/^titulo:/i.test(k)){ const ws=semAcento(k.slice(7)).split(/[\s,]+/).filter(Boolean); const pos=ws.filter(w=>!w.startsWith('-')).map(w=>w.split('/')), neg=ws.filter(w=>w.startsWith('-')&&w.length>1).map(w=>w.slice(1)); regras.push({t:pos,neg,n:100*(pos.length+neg.length)+k.length,c:+c.custo}); }
     else if(k.includes('*')) regras.push({re:new RegExp('^'+k.split('*').map(x=>x.replace(/[.+?^${}()|[\]\\]/g,'\\$&')).join('.*')+'$','i'),n:k.replace(/\*/g,'').length,c:+c.custo});
     else ex.set(k.toLowerCase(),+c.custo);
   });
@@ -237,7 +239,8 @@ function mapaCustos(){
   return item=>{
     const it=typeof item==='string'?{sku:item}:(item||{}); const sku=it.sku||'', tt=semAcento(it.titulo);
     if(sku&&ex.has(sku.toLowerCase())) return ex.get(sku.toLowerCase());
-    const r=regras.find(r=>r.t?r.t.every(alts=>alts.some(w=>tt.includes(w))):(sku&&r.re.test(sku)));
+    if(it.item_id&&ex.has('mlb:'+String(it.item_id).toLowerCase())) return ex.get('mlb:'+String(it.item_id).toLowerCase());
+    const r=regras.find(r=>r.t?(r.t.every(alts=>alts.some(w=>tt.includes(w)))&&!r.neg.some(w=>tt.includes(w))):(sku&&r.re.test(sku)));
     return r?r.c*kitQtd(it):null;
   };
 }
@@ -292,7 +295,7 @@ function desenhar(soBadges){
   const atr=pend.filter(p=>prazoInfo(p).k==='atrasado').length;
   $('#b-ent').textContent=atr?atr+' atrasado'+(atr>1?'s':''):pend.length; $('#b-ent').className='badge'+(atr?'':' z');
   const nc=peds.filter(p=>p.status==='cancelled').length; $('#b-can').textContent=nc;
-  const cdf=mapaCustos(); const sem=new Set(); validos.forEach(p=>(p.itens||[]).forEach(i=>{if(cdf(i)==null) sem.add(i.sku||i.titulo);}));
+  const cdf=mapaCustos(); const sem=new Set((data.skus_todos||[]).filter(o=>cdf(o)==null).map(o=>o.sku||o.item_id));
   $('#b-luc').textContent=sem.size?sem.size+' sem custo':'ok'; $('#b-luc').className='badge'+(sem.size?'':' z');
   $('#b-at').textContent=at; $('#b-at').className='badge'+(at?'':' z');
   if(soBadges) return;
@@ -403,17 +406,27 @@ function repasse(v){
   const m=$('#mais'); if(m) m.addEventListener('click',()=>{lim+=200;repasse(v);});
 }
 
-let soSem=false, lucLim=30;
+let lucLim=30, cf={kw:'',neg:'',vis:'sem'}, selec=new Set();
+// chave de custo de um produto: SKU, ou o próprio anúncio quando não há SKU
+const chaveProd=o=>o.sku?o.sku:(o.item_id?'mlb:'+o.item_id:'');
+function filtroProd(lista){
+  const kw=semAcento(cf.kw).split(/[\s,]+/).filter(Boolean), ng=semAcento(cf.neg).split(',').map(x=>x.trim()).filter(Boolean);
+  return lista.filter(o=>{const t=semAcento((o.titulo||'')+' '+(o.sku||''));return kw.every(w=>t.includes(w))&&!ng.some(w=>t.includes(w));});
+}
 function lucro(v){
   const cdf=mapaCustos(), cfg=data.config||{}, cs=v.map(p=>({p,c:contaPedido(p,cdf)}));
   const S=f=>cs.reduce((s,x)=>s+x.c[f],0), fat=S('tot'), luc=S('lucro');
-  // SKUs vendidos no período
-  const m=new Map(); v.forEach(p=>(p.itens||[]).forEach(i=>{const k=i.sku||'';const o=m.get(k)||{sku:k,t:i.titulo,q:0,f:0};o.q+=+i.qtd||0;o.f+=(+i.preco||0)*(+i.qtd||0);m.set(k,o);}));
   const exatos=new Map((data.custos||[]).filter(c=>!c.sku.includes('*')&&!/^titulo:/i.test(c.sku)).map(c=>[c.sku.toLowerCase(),+c.custo]));
-  let skus=[...m.values()].sort((a,b)=>b.q-a.q); const nSem=skus.filter(o=>cdf({sku:o.sku,titulo:o.t})==null).length;
-  if(soSem) skus=skus.filter(o=>cdf({sku:o.sku,titulo:o.t})==null);
+  // vendidos no período, por produto
+  const per=new Map(); v.forEach(p=>(p.itens||[]).forEach(i=>{const k=i.sku||('mlb:'+(i.item_id||''));per.set(k,(per.get(k)||0)+(+i.qtd||0));}));
+  const todos=(data.skus_todos||[]).map(o=>({...o,chave:chaveProd(o),custo:cdf(o),qp:per.get(o.sku||('mlb:'+(o.item_id||'')))||0}));
+  const comC=todos.filter(o=>o.custo!=null), semC=todos.filter(o=>o.custo==null);
+  let lista=cf.vis==='sem'?semC:cf.vis==='com'?comC:todos;
+  lista=filtroProd(lista).sort((a,b)=>(b.qp-a.qp)||(+b.qtd-+a.qtd));
+  [...selec].forEach(k=>{if(!lista.some(o=>o.chave===k)) selec.delete(k);});
   const regras=(data.custos||[]).filter(c=>c.sku.includes('*')||/^titulo:/i.test(c.sku));
   const val=x=>x==null||x===''?'':String(x).replace('.',',');
+  const todosSel=lista.length>0&&lista.every(o=>selec.has(o.chave));
   out.innerHTML=`
   <div class="grid2">
   <div class="panel"><h2>Lucro do período<small>vendas pagas</small></h2>
@@ -427,7 +440,7 @@ function lucro(v){
       <div class="neg"><span>− Entregas Flex</span><span class="num">${brl(S('flex'))}</span></div>
       <div class="fin ${luc<0?'ruim':''}"><span>= Lucro final</span><span class="num">${brl(luc)}</span></div>
     </div>
-    <p class="sync" style="margin-top:8px">Margem: <b>${fat?(luc/fat*100).toFixed(1):0}%</b>${nSem?` · <span style="color:var(--warn)">${int(nSem)} produtos sem custo — o lucro está maior do que o real até você preencher</span>`:''}${cs.some(x=>x.c.estimado)?' · algumas vendas ainda sem frete informado':''}</p>
+    <p class="sync" style="margin-top:8px">Margem: <b>${fat?(luc/fat*100).toFixed(1):0}%</b>${cs.some(x=>x.c.falta)?` · <span style="color:var(--warn)">${int(cs.filter(x=>x.c.falta).length)} vendas com produto sem custo — o lucro está maior do que o real até você preencher</span>`:''}</p>
   </div>
   <div class="panel"><h2>Imposto e custos fixos por pedido</h2>
     <div class="form">
@@ -439,33 +452,75 @@ function lucro(v){
     <div class="note">No Simples Nacional o imposto é uma porcentagem do faturamento, que muda conforme a faixa de receita. Confira o seu percentual com o contador (aparece na guia do DAS).</div>
   </div>
   </div>
-  <div class="panel"><h2>Custo de cada produto<small>custo por unidade: peça + estampa/DTF</small></h2>
-    <div class="tools"><label style="display:flex;gap:6px;align-items:center;font-size:14px;color:var(--soft)"><input type="checkbox" id="sosem" ${soSem?'checked':''}> Mostrar só os sem custo (${int(nSem)})</label><span style="flex:1"></span><button class="btn pri" id="s-cst">Salvar custos</button><span class="ok-msg" id="m-cst"></span></div>
-    <div class="note">Dica: em vez de preencher SKU por SKU, crie <b>regras</b> com o custo <b>por peça</b>. Pelo SKU: <b>*-over</b> vale para todos os SKUs que terminam em "-over". Pelo título: <b>titulo:oversized lisa/liso</b> vale para os anúncios com essas palavras no título. Em kits (Kit 3, Kit 10…) o custo da regra é multiplicado automaticamente. Um custo preenchido direto no SKU vale para o item inteiro e vence as regras.</div>
-    <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>SKU / produto</th><th class="r">Vendidos</th><th class="r">Preço médio</th><th class="r">Custo unitário</th><th class="r">Lucro por unidade</th></tr></thead><tbody>
-    ${skus.slice(0,300).map(o=>{const ex=exatos.get((o.sku||'').toLowerCase()), cr=cdf({sku:o.sku,titulo:o.t}), pm=o.q?o.f/o.q:0;
-      const linhas=cs.filter(x=>(x.p.itens||[]).some(i=>(i.sku||'')===o.sku)); const recU=linhas.length?linhas.reduce((s,x)=>s+x.c.receb-x.c.imp,0)/linhas.reduce((s,x)=>s+(x.p.itens||[]).reduce((a,i)=>a+(+i.qtd||0),0),0):0;
-      return `<tr><td class="full prod">${esc(o.sku||'(sem SKU)')}<small>${esc(o.t||'')}</small></td><td data-l="Vendidos" class="r num">${int(o.q)}</td><td data-l="Preço médio" class="r num">${brl(pm)}</td>
-      <td data-l="Custo" class="r">${o.sku?`<input class="in cst ${cr==null?'vazio':''}" data-sku="${esc(o.sku)}" inputmode="decimal" value="${esc(val(ex))}" placeholder="${cr!=null&&ex==null?esc(val(cr))+' (regra)':'R$'}">`:'<span class="sync">sem SKU</span>'}</td>
-      <td data-l="Lucro/un." class="r num">${cr==null?'—':brl(recU-cr-(+cfg.custo_embalagem||0))}</td></tr>`;}).join('')||'<tr><td class="full empty" colspan="5">Nenhum produto.</td></tr>'}
+
+  <div class="panel"><h2>Custo dos produtos<small>custo por peça: peça + estampa/DTF · kits multiplicam sozinhos</small></h2>
+    <div class="seg" id="vis" style="margin-bottom:12px;display:inline-flex">
+      <button data-v="sem" class="${cf.vis==='sem'?'on':''}">Sem custo <span class="badge ${semC.length?'':'z'}">${int(semC.length)}</span></button>
+      <button data-v="com" class="${cf.vis==='com'?'on':''}">Com custo <span class="badge z">${int(comC.length)}</span></button>
+      <button data-v="todos" class="${cf.vis==='todos'?'on':''}">Todos <span class="badge z">${int(todos.length)}</span></button>
+    </div>
+    <div class="form f3">
+      <div><label for="f-kw">Palavra-chave (todas precisam aparecer)</label><input class="in" id="f-kw" value="${esc(cf.kw)}" placeholder="ex.: camiseta"></div>
+      <div><label for="f-neg">Palavras negativas (separe por vírgula)</label><input class="in" id="f-neg" value="${esc(cf.neg)}" placeholder="ex.: oversized, baby look"></div>
+      <div><label>&nbsp;</label><span class="sync" style="display:block;padding:10px 0">${int(lista.length)} produtos encontrados</span></div>
+    </div>
+    <div class="tools" style="margin-top:12px;background:var(--p2);border:1px solid var(--line);border-radius:12px;padding:10px 12px">
+      <button class="btn" id="sel-all-b">${todosSel?'Desmarcar todos':'Selecionar todos ('+int(lista.length)+')'}</button>
+      <b style="font-size:14px">${int(selec.size)} selecionados</b>
+      <input class="in cst" id="b-c" inputmode="decimal" placeholder="R$ por peça" style="max-width:150px">
+      <button class="btn pri" id="b-ap" ${selec.size?'':'disabled'}>Aplicar custo aos selecionados</button>
+      <button class="btn" id="b-rg" ${cf.kw.trim()?'':'disabled'} title="Vale também para anúncios futuros com essas palavras">Salvar como regra</button>
+      <span class="ok-msg" id="m-cst"></span>
+    </div>
+    <div style="overflow-x:auto;margin-top:8px"><table class="tbl"><thead><tr><th style="width:36px"><input type="checkbox" id="sel-all" ${todosSel?'checked':''} aria-label="Selecionar todos"></th><th>Produto</th><th class="r">Vendidos</th><th class="r">No período</th><th class="r">Custo do item</th><th class="r">Editar (item inteiro)</th></tr></thead><tbody>
+    ${lista.slice(0,lucLim*10).map(o=>{const ex=o.chave?exatos.get(o.chave.toLowerCase()):undefined, k=kitQtd(o);
+      return `<tr><td><input type="checkbox" class="sel" data-k="${esc(o.chave)}" ${selec.has(o.chave)?'checked':''} ${o.chave?'':'disabled'}></td>
+      <td class="full prod">${esc(o.titulo||'—')}<small>${o.sku?esc(o.sku):'<span style="color:var(--warn)">sem SKU</span> · anúncio '+esc(o.item_id||'—')}${k>1?' · kit com '+k:''}</small></td>
+      <td data-l="Vendidos" class="r num">${int(o.qtd)}</td><td data-l="No período" class="r num">${int(o.qp)}</td>
+      <td data-l="Custo" class="r num">${o.custo==null?'<span class="pill warn">sem custo</span>':brl(o.custo)+(ex==null?'<br><small class="sync">pela regra</small>':'')}</td>
+      <td data-l="Editar" class="r">${o.chave?`<input class="in cst" data-sku="${esc(o.chave)}" inputmode="decimal" value="${esc(val(ex))}" placeholder="R$">`:''}</td></tr>`;}).join('')||'<tr><td class="full empty" colspan="6">Nenhum produto com esse filtro.</td></tr>'}
     </tbody></table></div>
-    <h2 style="font-size:15px;margin:18px 0 8px">Regras (custo por peça)</h2>
-    <div id="regras">${regras.map(r=>`<div class="tools"><input class="in" style="max-width:220px" value="${esc(r.sku)}" disabled><input class="in cst" data-sku="${esc(r.sku)}" inputmode="decimal" value="${esc(val(r.custo))}"><button class="btn" data-rm="${esc(r.sku)}">Remover</button></div>`).join('')}</div>
-    <div class="tools"><input class="in" id="nr-sku" style="max-width:220px" placeholder="ex.: *-over ou titulo:ecobag"><input class="in cst" id="nr-c" inputmode="decimal" placeholder="R$"><button class="btn" id="nr-add">Adicionar regra</button></div>
+    ${lista.length>lucLim*10?`<button class="btn more" id="mais-p">Mostrar mais (${int(lista.length-lucLim*10)})</button>`:''}
+    <div style="margin-top:10px"><button class="btn" id="s-cst">Salvar edições da tabela</button></div>
+    <h2 style="font-size:15px;margin:22px 0 8px">Regras (custo por peça)</h2>
+    <div id="regras">${regras.map(r=>`<div class="tools"><input class="in" style="max-width:340px" value="${esc(r.sku)}" disabled><input class="in cst" data-sku="${esc(r.sku)}" inputmode="decimal" value="${esc(val(r.custo))}"><button class="btn" data-rm="${esc(r.sku)}">Remover</button></div>`).join('')||'<p class="sync">Nenhuma regra ainda.</p>'}</div>
+    <div class="note">As regras valem também para anúncios novos. <b>titulo:camiseta -oversized -baby</b> = título com "camiseta" e sem "oversized" nem "baby". <b>*-over</b> = SKU terminando em "-over". Custo editado direto no produto vale para o item inteiro e vence as regras.</div>
   </div>
+
   <div class="panel"><h2>Lucro por pedido<small>${int(cs.length)} vendas</small></h2>
     <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th class="r">Venda</th><th class="r">Repasse</th><th class="r">Custo</th><th class="r">Imposto</th><th class="r">Lucro</th></tr></thead><tbody>
     ${cs.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · #${esc(p.pedido_id)}</small></td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Repasse" class="r num">${brl(c.receb)}${c.estimado?'*':''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td></tr>`;}).join('')}
     </tbody></table></div>${cs.length>lucLim?`<button class="btn more" id="mais">Mostrar mais (${int(cs.length-lucLim)})</button>`:''}<p class="sync" style="margin-top:8px">* frete ainda não informado pelo ML.</p></div>`;
+
   const post=async(body)=>{const {data:{session}}=await sb.auth.getSession();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify(body)});const j=await r.json();if(!r.ok) throw new Error(j.erro||'Erro');return j;};
-  $('#sosem').addEventListener('change',e=>{soSem=e.target.checked;lucro(v);});
-  $('#s-cfg').addEventListener('click',async()=>{const b=$('#s-cfg');b.disabled=true;try{await post({acao:'salvar_config',config:{imposto_pct:$('#c-imp').value,custo_embalagem:$('#c-emb').value,custo_flex:$('#c-flex').value}});data.config={imposto_pct:+$('#c-imp').value.replace(',','.')||0,custo_embalagem:+$('#c-emb').value.replace(',','.')||0,custo_flex:+$('#c-flex').value.replace(',','.')||0};lucro(v);$('#m-cfg').textContent='Salvo ✔';}catch(e){$('#m-cfg').textContent=e.message;b.disabled=false;}});
-  const salvarCustos=async(extra,rem)=>{const lista=[...out.querySelectorAll('input.cst[data-sku]')].filter(i=>i.value.trim()!=='').map(i=>({sku:i.dataset.sku,custo:i.value}));if(extra) lista.push(extra);await post({acao:'salvar_custos',custos:lista,remover:rem||[]});
-    const mapa=new Map((data.custos||[]).map(c=>[c.sku,c]));lista.forEach(c=>mapa.set(c.sku,{sku:c.sku,custo:+String(c.custo).replace(',','.')}));(rem||[]).forEach(s=>mapa.delete(s));data.custos=[...mapa.values()];};
-  $('#s-cst').addEventListener('click',async()=>{const b=$('#s-cst');b.disabled=true;try{await salvarCustos();lucro(v);desenharBadges();$('#m-cst').textContent='Custos salvos ✔';}catch(e){$('#m-cst').textContent=e.message;b.disabled=false;}});
-  $('#nr-add').addEventListener('click',async()=>{const k=$('#nr-sku').value.trim(),c=$('#nr-c').value.trim();if(!k||!c){$('#nr-sku').focus();return;}try{await salvarCustos({sku:k,custo:c});lucro(v);desenharBadges();}catch(e){alertar(e.message);}});
-  out.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',async()=>{try{await salvarCustos(null,[b.dataset.rm]);lucro(v);desenharBadges();}catch(e){alertar(e.message);}}));
+  const guardar=(lista,rem)=>{const mapa=new Map((data.custos||[]).map(c=>[c.sku,c]));lista.forEach(c=>mapa.set(c.sku,{sku:c.sku,custo:+String(c.custo).replace(',','.')}));(rem||[]).forEach(s=>mapa.delete(s));data.custos=[...mapa.values()];};
+  const refaz=(msg)=>{lucro(v);desenharBadges();if(msg){const m=$('#m-cst');if(m)m.textContent=msg;}};
+  const num=t=>{const x=Number(String(t||'').trim().replace(/\./g,'').replace(',','.'));return isFinite(x)&&x>=0&&String(t).trim()!==''?x:null;};
+  // filtros
+  out.querySelectorAll('#vis button').forEach(b=>b.addEventListener('click',()=>{cf.vis=b.dataset.v;selec.clear();lucro(v);}));
+  const liga=(id,campo)=>{const i=$(id);let tmo;i.addEventListener('input',()=>{clearTimeout(tmo);tmo=setTimeout(()=>{cf[campo]=i.value;lucro(v);const n=$(id);n.focus();n.setSelectionRange(n.value.length,n.value.length);},250);});};
+  liga('#f-kw','kw'); liga('#f-neg','neg');
+  // seleção
+  const marcarTodos=on=>{lista.forEach(o=>{if(o.chave){on?selec.add(o.chave):selec.delete(o.chave);}});lucro(v);};
+  $('#sel-all').addEventListener('change',e=>marcarTodos(e.target.checked));
+  $('#sel-all-b').addEventListener('click',()=>marcarTodos(!todosSel));
+  out.querySelectorAll('input.sel').forEach(c=>c.addEventListener('change',()=>{c.checked?selec.add(c.dataset.k):selec.delete(c.dataset.k);lucro(v);}));
+  // aplicar em massa: custo por peça × kit de cada item, gravado no próprio produto
+  $('#b-ap').addEventListener('click',async()=>{const c=num($('#b-c').value);if(c==null){$('#b-c').focus();$('#m-cst').textContent='Digite o custo por peça.';return;}
+    const alvo=todos.filter(o=>selec.has(o.chave)); const linhas=alvo.map(o=>({sku:o.chave,custo:Math.round(c*kitQtd(o)*100)/100,descricao:(o.titulo||'').slice(0,200)}));
+    const b=$('#b-ap');b.disabled=true;try{await post({acao:'salvar_custos',custos:linhas});guardar(linhas);selec.clear();refaz(`Custo aplicado em ${linhas.length} produtos ✔`);}catch(e){$('#m-cst').textContent=e.message;b.disabled=false;}});
+  // salvar o filtro como regra para anúncios futuros
+  $('#b-rg').addEventListener('click',async()=>{const c=num($('#b-c').value);if(c==null){$('#b-c').focus();$('#m-cst').textContent='Digite o custo por peça.';return;}
+    const kw=semAcento(cf.kw).split(/[\s,]+/).filter(Boolean), ng=semAcento(cf.neg).split(',').map(x=>x.trim()).filter(Boolean).flatMap(x=>x.split(/\s+/).slice(0,1));
+    const regra='titulo:'+kw.join(' ')+(ng.length?' '+ng.map(w=>'-'+w).join(' '):'');
+    try{await post({acao:'salvar_custos',custos:[{sku:regra,custo:c}]});guardar([{sku:regra,custo:c}]);refaz(`Regra "${regra}" salva ✔`);}catch(e){$('#m-cst').textContent=e.message;}});
+  // edições da tabela e das regras
+  $('#s-cst').addEventListener('click',async()=>{const linhas=[...out.querySelectorAll('input.cst[data-sku]')].filter(i=>i.value.trim()!=='').map(i=>({sku:i.dataset.sku,custo:i.value}));
+    try{await post({acao:'salvar_custos',custos:linhas});guardar(linhas);refaz('Custos salvos ✔');}catch(e){$('#m-cst').textContent=e.message;}});
+  out.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',async()=>{try{await post({acao:'salvar_custos',custos:[],remover:[b.dataset.rm]});guardar([],[b.dataset.rm]);refaz('Regra removida');}catch(e){$('#m-cst').textContent=e.message;}}));
+  $('#s-cfg').addEventListener('click',async()=>{const b=$('#s-cfg');b.disabled=true;try{await post({acao:'salvar_config',config:{imposto_pct:$('#c-imp').value,custo_embalagem:$('#c-emb').value,custo_flex:$('#c-flex').value}});data.config={imposto_pct:num($('#c-imp').value)||0,custo_embalagem:num($('#c-emb').value)||0,custo_flex:num($('#c-flex').value)||0};lucro(v);$('#m-cfg').textContent='Salvo ✔';}catch(e){$('#m-cfg').textContent=e.message;b.disabled=false;}});
   const mm=$('#mais'); if(mm) mm.addEventListener('click',()=>{lucLim+=100;lucro(v);});
+  const mp_=$('#mais-p'); if(mp_) mp_.addEventListener('click',()=>{lucLim+=30;lucro(v);});
 }
 function alertar(t){const m=$('#m-cst');if(m)m.textContent=t;}
 function desenharBadges(){desenhar(true);}
