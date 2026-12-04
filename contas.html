@@ -413,16 +413,19 @@ function repasse(v){
 let lucLim=30, cf={kw:'',neg:'',vis:'sem'}, pf={kw:'',neg:'',so:'todos'}, selec=new Set();
 // chave de custo de um produto: SKU, ou o próprio anúncio quando não há SKU
 const chaveProd=o=>o.sku?o.sku:(o.item_id?'mlb:'+o.item_id:'');
+// palavras negativas: separadas por vírgula ou espaço; número solto vale como palavra inteira
+function palavrasNeg(t){return semAcento(t).split(/[\s,;]+/).map(x=>x.trim()).filter(Boolean);}
+const temPalavra=(t,w)=>/^\d+$/.test(w)?new RegExp('(^|\\D)'+w+'(\\D|$)').test(t):t.includes(w);
 function filtroProd(lista){
-  const kw=semAcento(cf.kw).split(/[\s,]+/).filter(Boolean), ng=semAcento(cf.neg).split(',').map(x=>x.trim()).filter(Boolean);
-  return lista.filter(o=>{const t=semAcento((o.titulo||'')+' '+(o.skus||[o.sku]).join(' ')+' '+(o.item_id||''));return kw.every(w=>t.includes(w))&&!ng.some(w=>t.includes(w));});
+  const kw=semAcento(cf.kw).split(/[\s,]+/).filter(Boolean), ng=palavrasNeg(cf.neg);
+  return lista.filter(o=>{const t=semAcento((o.titulo||'')+' '+(o.skus||[o.sku]).join(' ')+' '+(o.item_id||''));return kw.every(w=>t.includes(w))&&!ng.some(w=>temPalavra(t,w));});
 }
 function lucro(v){
   const cdf=mapaCustos(), cfg=data.config||{}, cs=v.map(p=>({p,c:contaPedido(p,cdf)}));
   const S=f=>cs.reduce((s,x)=>s+x.c[f],0), fat=S('tot'), luc=S('lucro');
-  const pkw=semAcento(pf.kw).split(/\s+/).filter(Boolean), png=semAcento(pf.neg).split(',').map(x=>x.trim()).filter(Boolean);
+  const pkw=semAcento(pf.kw).split(/\s+/).filter(Boolean), png=palavrasNeg(pf.neg);
   const csF=cs.filter(({p,c})=>{const t=semAcento((p.itens||[]).map(i=>(i.titulo||'')+' '+(i.sku||'')).join(' ')+' '+p.pedido_id);
-    return pkw.every(w=>t.includes(w))&&!png.some(w=>t.includes(w))&&(pf.so==='todos'||(pf.so==='prej'?c.lucro<0:c.falta));});
+    return pkw.every(w=>t.includes(w))&&!png.some(w=>temPalavra(t,w))&&(pf.so==='todos'||(pf.so==='prej'?c.lucro<0:c.falta));});
   const FS=f=>csF.reduce((s,x)=>s+x.c[f],0);
   const exatos=new Map((data.custos||[]).filter(c=>!c.sku.includes('*')&&!/^titulo:/i.test(c.sku)).map(c=>[c.sku.toLowerCase(),+c.custo]));
   // vendidos no período, por produto
@@ -474,7 +477,7 @@ function lucro(v){
     </div>
     <div class="form f3">
       <div><label for="f-kw">Palavra-chave (todas precisam aparecer)</label><input class="in" id="f-kw" value="${esc(cf.kw)}" placeholder="ex.: camiseta"></div>
-      <div><label for="f-neg">Palavras negativas (separe por vírgula)</label><input class="in" id="f-neg" value="${esc(cf.neg)}" placeholder="ex.: oversized, baby look"></div>
+      <div><label for="f-neg">Palavras negativas (cada palavra exclui)</label><input class="in" id="f-neg" value="${esc(cf.neg)}" placeholder="ex.: oversized baby"></div>
       <div><label>&nbsp;</label><span class="sync" style="display:block;padding:10px 0">${int(lista.length)} anúncios encontrados</span></div>
     </div>
     <div class="tools" style="margin-top:12px;background:var(--p2);border:1px solid var(--line);border-radius:12px;padding:10px 12px">
@@ -503,7 +506,7 @@ function lucro(v){
   <div class="panel" id="lpp"><h2>Lucro por pedido<small>${int(csF.length)} de ${int(cs.length)} vendas</small></h2>
     <div class="form f3">
       <div><label for="p-kw">Pesquisar (produto, SKU ou nº do pedido)</label><input class="in" id="p-kw" value="${esc(pf.kw)}" placeholder="ex.: baby look"></div>
-      <div><label for="p-neg">Palavras negativas (separe por vírgula)</label><input class="in" id="p-neg" value="${esc(pf.neg)}" placeholder="ex.: oversized, kit"></div>
+      <div><label for="p-neg">Palavras negativas (cada palavra exclui)</label><input class="in" id="p-neg" value="${esc(pf.neg)}" placeholder="ex.: oversized, kit"></div>
       <div><label>Mostrar</label><div class="seg" id="p-so" style="display:inline-flex">${[['todos','Todos'],['prej','Prejuízo'],['sem','Sem custo']].map(([k,t])=>`<button data-s="${k}" class="${pf.so===k?'on':''}">${t}</button>`).join('')}</div></div>
     </div>
     <div class="kpis" style="margin:12px 0">
@@ -535,7 +538,7 @@ function lucro(v){
     const b=$('#b-ap');b.disabled=true;try{await post({acao:'salvar_custos',custos:linhas});guardar(linhas);selec.clear();refaz(`Custo aplicado em ${linhas.length} produtos ✔`);}catch(e){$('#m-cst').textContent=e.message;b.disabled=false;}});
   // salvar o filtro como regra para anúncios futuros
   $('#b-rg').addEventListener('click',async()=>{const c=num($('#b-c').value);if(c==null){$('#b-c').focus();$('#m-cst').textContent='Digite o custo por peça.';return;}
-    const kw=semAcento(cf.kw).split(/[\s,]+/).filter(Boolean), ng=semAcento(cf.neg).split(',').map(x=>x.trim()).filter(Boolean).flatMap(x=>x.split(/\s+/).slice(0,1));
+    const kw=semAcento(cf.kw).split(/[\s,]+/).filter(Boolean), ng=palavrasNeg(cf.neg);
     const regra='titulo:'+kw.join(' ')+(ng.length?' '+ng.map(w=>'-'+w).join(' '):'');
     try{await post({acao:'salvar_custos',custos:[{sku:regra,custo:c}]});guardar([{sku:regra,custo:c}]);refaz(`Regra "${regra}" salva ✔`);}catch(e){$('#m-cst').textContent=e.message;}});
   // edições da tabela e das regras
