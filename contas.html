@@ -412,7 +412,7 @@ function repasse(v){
   const m=$('#mais'); if(m) m.addEventListener('click',()=>{lim+=200;repasse(v);});
 }
 
-let lucLim=30, cf={kw:'',neg:'',vis:'sem'}, pf={kw:'',neg:'',so:'todos'}, selec=new Set();
+let subLuc='pedidos', lucLim=30, cf={kw:'',neg:'',vis:'sem'}, pf={kw:'',neg:'',so:'todos'}, selec=new Set();
 // chave de custo de um produto: SKU, ou o próprio anúncio quando não há SKU
 const chaveProd=o=>o.sku?o.sku:(o.item_id?'mlb:'+o.item_id:'');
 // palavras negativas: separadas por vírgula ou espaço; número solto vale como palavra inteira
@@ -445,8 +445,8 @@ function lucro(v){
   const regras=(data.custos||[]).filter(c=>c.sku.includes('*')||/^titulo:/i.test(c.sku));
   const val=x=>x==null||x===''?'':String(x).replace('.',',');
   const todosSel=lista.length>0&&lista.every(o=>selec.has(o.chave));
-  out.innerHTML=`
-  <div class="grid2">
+  const nav=`<div class="seg" id="lsub" style="display:inline-flex;margin-bottom:14px">${[['pedidos','Lucro por pedido'],['produtos',`Custo dos produtos ${semC.length?`<span class="badge">${int(semC.length)}</span>`:''}`],['resumo','Resumo e impostos']].map(([k,t])=>`<button data-l="${k}" class="${subLuc===k?'on':''}">${t}</button>`).join('')}</div>`;
+  const secResumo=`  <div class="grid2">
   <div class="panel"><h2>Lucro do período<small>vendas pagas</small></h2>
     <div class="wf">
       <div><span>Faturamento</span><b class="num">${brl(fat)}</b></div>
@@ -472,7 +472,8 @@ function lucro(v){
   </div>
   </div>
 
-  <div class="panel"><h2>Custo dos produtos<small>todos os anúncios da conta · custo por peça: peça + estampa/DTF · kits multiplicam sozinhos</small></h2>
+`;
+  const secProdutos=`  <div class="panel"><h2>Custo dos produtos<small>todos os anúncios da conta · custo por peça: peça + estampa/DTF · kits multiplicam sozinhos</small></h2>
     <div class="seg" id="vis" style="margin-bottom:12px;display:inline-flex">
       <button data-v="sem" class="${cf.vis==='sem'?'on':''}">Sem custo <span class="badge ${semC.length?'':'z'}">${int(semC.length)}</span></button>
       <button data-v="com" class="${cf.vis==='com'?'on':''}">Com custo <span class="badge z">${int(comC.length)}</span></button>
@@ -506,7 +507,8 @@ function lucro(v){
     <div class="note">As regras valem também para anúncios novos. <b>titulo:camiseta -oversized -baby</b> = título com "camiseta" e sem "oversized" nem "baby". <b>*-over</b> = SKU terminando em "-over". Custo editado direto no produto vale para o item inteiro e vence as regras.</div>
   </div>
 
-  <div class="panel" id="lpp"><h2>Lucro por pedido<small>${int(csF.length)} de ${int(cs.length)} vendas</small></h2>
+`;
+  const secPedidos=`  <div class="panel" id="lpp"><h2>Lucro por pedido<small>${int(csF.length)} de ${int(cs.length)} vendas</small></h2>
     <div class="form f3">
       <div><label for="p-kw">Pesquisar (produto, SKU ou nº do pedido)</label><input class="in" id="p-kw" value="${esc(pf.kw)}" placeholder="ex.: baby look"></div>
       <div><label for="p-neg">Palavras negativas (cada palavra exclui)</label><input class="in" id="p-neg" value="${esc(pf.neg)}" placeholder="ex.: oversized, kit"></div>
@@ -521,26 +523,29 @@ function lucro(v){
     <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th>Envio</th><th class="r">Venda</th><th class="r">Repasse</th><th class="r">Custo</th><th class="r">Imposto</th><th class="r">Embal./Flex</th><th class="r">Lucro</th></tr></thead><tbody>
     ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · #${esc(p.pedido_id)}</small></td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Repasse" class="r num" title="Tarifa −${esc(brl(p.taxa_venda))} · Frete −${esc(brl(p.frete))}${c.fFlex?' · Frete Flex recebido +'+esc(brl(c.fFlex)):''}">${brl(c.receb)}${c.estimado?'*':''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?'style="color:var(--warn)" title="Inclui entrega Flex"':''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td></tr>`;}).join('')}
     ${csF.length?'':'<tr><td class="full empty" colspan="9">Nenhuma venda com esse filtro.</td></tr>'}</tbody></table></div>${csF.length>lucLim?`<button class="btn more" id="mais">Mostrar mais (${int(csF.length-lucLim)})</button>`:''}<p class="sync" style="margin-top:8px">* frete ainda não informado pelo ML.</p></div>`;
+  out.innerHTML=nav+(subLuc==='produtos'?secProdutos:subLuc==='resumo'?secResumo:secPedidos);
 
+  const on=(sel,ev,fn)=>{const e=$(sel);if(e)e.addEventListener(ev,fn);};
+  out.querySelectorAll('#lsub button').forEach(b=>b.addEventListener('click',()=>{subLuc=b.dataset.l;lucro(v);}));
   const post=async(body)=>{const {data:{session}}=await sb.auth.getSession();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify(body)});const j=await r.json();if(!r.ok) throw new Error(j.erro||'Erro');return j;};
   const guardar=(lista,rem)=>{const mapa=new Map((data.custos||[]).map(c=>[c.sku,c]));lista.forEach(c=>mapa.set(c.sku,{sku:c.sku,custo:+String(c.custo).replace(',','.')}));(rem||[]).forEach(s=>mapa.delete(s));data.custos=[...mapa.values()];};
   const refaz=(msg)=>{lucro(v);desenharBadges();if(msg){const m=$('#m-cst');if(m)m.textContent=msg;}};
   const num=t=>{const x=Number(String(t||'').trim().replace(/\./g,'').replace(',','.'));return isFinite(x)&&x>=0&&String(t).trim()!==''?x:null;};
   // filtros
   out.querySelectorAll('#vis button').forEach(b=>b.addEventListener('click',()=>{cf.vis=b.dataset.v;selec.clear();lucro(v);}));
-  const liga=(id,campo)=>{const i=$(id);let tmo;i.addEventListener('input',()=>{clearTimeout(tmo);tmo=setTimeout(()=>{cf[campo]=i.value;lucro(v);const n=$(id);n.focus();n.setSelectionRange(n.value.length,n.value.length);},250);});};
+  const liga=(id,campo)=>{const i=$(id);if(!i)return;let tmo;i.addEventListener('input',()=>{clearTimeout(tmo);tmo=setTimeout(()=>{cf[campo]=i.value;lucro(v);const n=$(id);n.focus();n.setSelectionRange(n.value.length,n.value.length);},250);});};
   liga('#f-kw','kw'); liga('#f-neg','neg');
   // seleção
   const marcarTodos=on=>{lista.forEach(o=>{if(o.chave){on?selec.add(o.chave):selec.delete(o.chave);}});lucro(v);};
-  $('#sel-all').addEventListener('change',e=>marcarTodos(e.target.checked));
-  $('#sel-all-b').addEventListener('click',()=>marcarTodos(!todosSel));
+  on('#sel-all','change',e=>marcarTodos(e.target.checked));
+  on('#sel-all-b','click',()=>marcarTodos(!todosSel));
   out.querySelectorAll('input.sel').forEach(c=>c.addEventListener('change',()=>{c.checked?selec.add(c.dataset.k):selec.delete(c.dataset.k);lucro(v);}));
   // aplicar em massa: custo por peça × kit de cada item, gravado no próprio produto
-  $('#b-ap').addEventListener('click',async()=>{const c=num($('#b-c').value);if(c==null){$('#b-c').focus();$('#m-cst').textContent='Digite o custo por peça.';return;}
+  on('#b-ap','click',async()=>{const c=num($('#b-c').value);if(c==null){$('#b-c').focus();$('#m-cst').textContent='Digite o custo por peça.';return;}
     const alvo=todos.filter(o=>selec.has(o.chave)); const linhas=alvo.map(o=>({sku:o.chave,custo:Math.round(c*kitQtd(o)*100)/100,descricao:(o.titulo||'').slice(0,200)}));
     const b=$('#b-ap');b.disabled=true;try{await post({acao:'salvar_custos',custos:linhas});guardar(linhas);selec.clear();refaz(`Custo aplicado em ${linhas.length} produtos ✔`);}catch(e){$('#m-cst').textContent=e.message;b.disabled=false;}});
   // salvar o filtro como regra para anúncios futuros
-  $('#b-rg').addEventListener('click',async()=>{const c=num($('#b-c').value);if(c==null){$('#b-c').focus();$('#m-cst').textContent='Digite o custo por peça.';return;}
+  on('#b-rg','click',async()=>{const c=num($('#b-c').value);if(c==null){$('#b-c').focus();$('#m-cst').textContent='Digite o custo por peça.';return;}
     const kw=semAcento(cf.kw).split(/[\s,]+/).filter(Boolean), ng=palavrasNeg(cf.neg);
     const regra='titulo:'+kw.join(' ')+(ng.length?' '+ng.map(w=>'-'+w).join(' '):'');
     try{await post({acao:'salvar_custos',custos:[{sku:regra,custo:c}]});guardar([{sku:regra,custo:c}]);refaz(`Regra "${regra}" salva ✔`);}catch(e){$('#m-cst').textContent=e.message;}});
@@ -555,11 +560,11 @@ function lucro(v){
   // clicar no anúncio leva direto ao campo de custo
   out.querySelectorAll('tr td.prod').forEach(td=>{const i=td.closest('tr').querySelector('.ed-in');if(i){td.style.cursor='pointer';td.title='Clique para editar o custo';td.addEventListener('click',()=>{i.focus();i.select();});}});
   out.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',async()=>{try{await post({acao:'salvar_custos',custos:[],remover:[b.dataset.rm]});guardar([],[b.dataset.rm]);refaz('Regra removida');}catch(e){$('#m-cst').textContent=e.message;}}));
-  $('#s-cfg').addEventListener('click',async()=>{const b=$('#s-cfg');b.disabled=true;try{await post({acao:'salvar_config',config:{imposto_pct:$('#c-imp').value,custo_embalagem:$('#c-emb').value,custo_flex:$('#c-flex').value}});data.config={imposto_pct:num($('#c-imp').value)||0,custo_embalagem:num($('#c-emb').value)||0,custo_flex:num($('#c-flex').value)||0};lucro(v);$('#m-cfg').textContent='Salvo ✔';}catch(e){$('#m-cfg').textContent=e.message;b.disabled=false;}});
+  on('#s-cfg','click',async()=>{const b=$('#s-cfg');b.disabled=true;try{await post({acao:'salvar_config',config:{imposto_pct:$('#c-imp').value,custo_embalagem:$('#c-emb').value,custo_flex:$('#c-flex').value}});data.config={imposto_pct:num($('#c-imp').value)||0,custo_embalagem:num($('#c-emb').value)||0,custo_flex:num($('#c-flex').value)||0};lucro(v);$('#m-cfg').textContent='Salvo ✔';}catch(e){$('#m-cfg').textContent=e.message;b.disabled=false;}});
   const mm=$('#mais'); if(mm) mm.addEventListener('click',()=>{lucLim+=100;lucro(v);});
-  const ligaP=(id,campo)=>{const i=$(id);let tmo;i.addEventListener('input',()=>{clearTimeout(tmo);tmo=setTimeout(()=>{pf[campo]=i.value;lucLim=30;lucro(v);const n=$(id);n.focus();n.setSelectionRange(n.value.length,n.value.length);},250);});};
+  const ligaP=(id,campo)=>{const i=$(id);if(!i)return;let tmo;i.addEventListener('input',()=>{clearTimeout(tmo);tmo=setTimeout(()=>{pf[campo]=i.value;lucLim=30;lucro(v);const n=$(id);n.focus();n.setSelectionRange(n.value.length,n.value.length);},250);});};
   ligaP('#p-kw','kw'); ligaP('#p-neg','neg');
-  out.querySelectorAll('#p-so button').forEach(b=>b.addEventListener('click',()=>{pf.so=b.dataset.s;lucLim=30;lucro(v);$('#lpp').scrollIntoView({block:'start'});}));
+  out.querySelectorAll('#p-so button').forEach(b=>b.addEventListener('click',()=>{pf.so=b.dataset.s;lucLim=30;lucro(v);}));
   const mp_=$('#mais-p'); if(mp_) mp_.addEventListener('click',()=>{lucLim+=30;lucro(v);});
 }
 function alertar(t){const m=$('#m-cst');if(m)m.textContent=t;}
