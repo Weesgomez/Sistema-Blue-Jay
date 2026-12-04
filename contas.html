@@ -251,10 +251,12 @@ function mapaCustos(){
 // lucro de um pedido: o que caiu na conta − custo das peças − imposto − embalagem − entrega Flex
 function contaPedido(p,custoDe){
   const cfg=data.config||{}, tot=+p.total||0;
-  const receb=tot-(+p.taxa_venda||0)-(+p.frete||0);
+  // Flex: o frete da entrega (pago pelo cliente ou bancado pelo ML) entra para você
+  const fFlex=p.envio_tipo==='self_service'?(+p.frete_flex||0):0;
+  const receb=tot-(+p.taxa_venda||0)-(+p.frete||0)+fFlex;
   let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
   const imp=tot*(+cfg.imposto_pct||0)/100, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
-  return {tot,receb,ml:tot-receb,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service'};
+  return {tot,receb,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service'};
 }
 let sb=null, data=null, per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
@@ -448,7 +450,8 @@ function lucro(v){
   <div class="panel"><h2>Lucro do período<small>vendas pagas</small></h2>
     <div class="wf">
       <div><span>Faturamento</span><b class="num">${brl(fat)}</b></div>
-      <div class="neg"><span>− Tarifas e frete do Mercado Livre</span><span class="num">${brl(S('ml'))}</span></div>
+      <div class="neg"><span>− Tarifas e frete do Mercado Livre</span><span class="num">${brl(S('ml')+S('fFlex'))}</span></div>
+      ${S('fFlex')?`<div><span>+ Frete recebido nas entregas Flex</span><span class="num">${brl(S('fFlex'))}</span></div>`:''}
       <div class="tot"><span>= Repasse (cai na conta)</span><span class="num">${brl(S('receb'))}</span></div>
       <div class="neg"><span>− Custo dos produtos</span><span class="num">${brl(S('cp'))}</span></div>
       <div class="neg"><span>− Imposto (${val(cfg.imposto_pct||0)}% sobre a venda)</span><span class="num">${brl(S('imp'))}</span></div>
@@ -516,7 +519,7 @@ function lucro(v){
       <div class="k ${FS('lucro')<0?'neg':'pos'}"><span>Lucro</span><b class="num">${brl(FS('lucro'))}</b><small>margem ${FS('tot')?(FS('lucro')/FS('tot')*100).toFixed(1):0}%</small></div>
     </div>
     <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th>Envio</th><th class="r">Venda</th><th class="r">Repasse</th><th class="r">Custo</th><th class="r">Imposto</th><th class="r">Embal./Flex</th><th class="r">Lucro</th></tr></thead><tbody>
-    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · #${esc(p.pedido_id)}</small></td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Repasse" class="r num" title="Tarifa ${esc(brl(p.taxa_venda))} · Frete ${esc(brl(p.frete))}">${brl(c.receb)}${c.estimado?'*':''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?'style="color:var(--warn)" title="Inclui entrega Flex"':''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td></tr>`;}).join('')}
+    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · #${esc(p.pedido_id)}</small></td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Repasse" class="r num" title="Tarifa −${esc(brl(p.taxa_venda))} · Frete −${esc(brl(p.frete))}${c.fFlex?' · Frete Flex recebido +'+esc(brl(c.fFlex)):''}">${brl(c.receb)}${c.estimado?'*':''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?'style="color:var(--warn)" title="Inclui entrega Flex"':''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td></tr>`;}).join('')}
     ${csF.length?'':'<tr><td class="full empty" colspan="9">Nenhuma venda com esse filtro.</td></tr>'}</tbody></table></div>${csF.length>lucLim?`<button class="btn more" id="mais">Mostrar mais (${int(csF.length-lucLim)})</button>`:''}<p class="sync" style="margin-top:8px">* frete ainda não informado pelo ML.</p></div>`;
 
   const post=async(body)=>{const {data:{session}}=await sb.auth.getSession();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify(body)});const j=await r.json();if(!r.ok) throw new Error(j.erro||'Erro');return j;};
