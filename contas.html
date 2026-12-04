@@ -144,6 +144,9 @@ button.c{font:inherit;color:inherit;width:100%}
 </style>
 
 <style>
+#nova-versao{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:50;display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--p);border:1px solid var(--ac);border-radius:12px;padding:10px 14px;box-shadow:0 10px 30px rgba(0,0,0,.5);font-size:14px}
+#nova-versao button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer;min-height:38px}
+#nova-versao small{color:var(--mute)}
 .qx{display:inline-block;background:var(--ac);color:#fff;font-weight:700;font-size:12px;line-height:1;padding:4px 7px;border-radius:6px;margin-right:7px;vertical-align:2px}
 .cp{border:0;background:none;color:var(--mute);cursor:pointer;font-size:13px;padding:2px 5px;margin-left:2px;border-radius:5px;min-height:0;vertical-align:baseline}
 .cp:hover{color:var(--ink);background:var(--p3)}
@@ -267,6 +270,7 @@ function contaPedido(p,custoDe){
   const imp=cfg.imposto_ativo===0?0:tot*(+cfg.imposto_pct||0)/100, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
+const VERSAO='20261204012928';
 let sb=null, data=null, per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 
@@ -711,8 +715,27 @@ $('#reload').addEventListener('click',carregar);
 document.addEventListener('click',async e=>{const b=e.target.closest('.cp');if(!b)return;e.preventDefault();e.stopPropagation();const t=b.dataset.cp;
   try{await navigator.clipboard.writeText(t);}catch(_){const x=document.createElement('textarea');x.value=t;document.body.appendChild(x);x.select();try{document.execCommand('copy');}catch(__){}x.remove();}
   b.textContent='✓ copiado';b.classList.add('ok');setTimeout(()=>{b.textContent='⧉';b.classList.remove('ok');},1400);},true);
+// ---- guarda aba, período e filtros para voltar no mesmo lugar depois de atualizar
+function salvarEstado(){try{sessionStorage.setItem('contas_estado',JSON.stringify({per,mp,tab,subLuc,cf,pf,mcf,cvis,busca,y:scrollY}));}catch(_){}}
+(function restaurar(){let e=null;try{e=JSON.parse(sessionStorage.getItem('contas_estado')||'null');}catch(_){}
+  if(!e)return; per=e.per||per; mp=e.mp||mp; tab=e.tab||tab; subLuc=e.subLuc||subLuc; cvis=e.cvis||cvis; busca=e.busca||'';
+  Object.assign(cf,e.cf||{}); Object.assign(pf,e.pf||{}); Object.assign(mcf,e.mcf||{});
+  document.querySelectorAll('#per button').forEach(x=>x.classList.toggle('on',x.dataset.p===per));
+  document.querySelectorAll('#mp button').forEach(x=>x.classList.toggle('on',x.dataset.mp===mp));
+  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t===tab));
+  if(e.y) window._voltarY=e.y;})();
+['click','input','change'].forEach(ev=>document.addEventListener(ev,()=>setTimeout(salvarEstado,0)));
+addEventListener('pagehide',salvarEstado);
+// ---- avisa quando publicar versão nova; atualiza sem perder aba e filtros
+function atualizarSistema(){salvarEstado();location.replace(location.pathname+'?v='+Date.now());}
+async function checarVersao(){try{const t=await (await fetch(location.pathname+'?chk='+Date.now(),{cache:'no-store'})).text();const m=t.match(/const VERSAO='(\d+)'/);
+  if(m&&m[1]!==VERSAO&&!$('#nova-versao')){const d=document.createElement('div');d.id='nova-versao';
+    d.innerHTML='<span>✨ Tem versão nova do sistema.</span><button type="button">Atualizar agora</button><small>mantém a aba e os filtros</small>';
+    d.querySelector('button').addEventListener('click',atualizarSistema);document.body.appendChild(d);}}catch(_){}}
+setInterval(()=>{ if(!document.hidden) checarVersao(); }, 2*60*1000);
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) checarVersao(); });
 setInterval(()=>{ if(!document.hidden && tab!=='pedidos') carregar(); }, 5*60*1000);
-carregar();
+carregar().then(()=>{ if(window._voltarY){ scrollTo(0,window._voltarY); window._voltarY=0; } });
 }
 </script>
 </body>
