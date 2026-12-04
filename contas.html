@@ -399,17 +399,17 @@ let devSel='andamento', devKw='';
 // devoluções em que o comprador não devolveu e a venda ficou paga: conferir se o ML liberou o dinheiro
 function repStatus(p){if(!p)return {t:'sem dados da venda',c:'',v:null};const r=p.repasse!=null?+p.repasse:null;
   if(p.repasse_liberado===true)return {t:'liberado ✓',c:'ok',v:r};
-  if(p.repasse_data&&new Date(p.repasse_data)<new Date())return {t:'já devia ter liberado ('+dt(p.repasse_data)+')',c:'bad',v:r};
+  if(p.repasse_data&&new Date(p.repasse_data)<new Date())return {t:'recebido em '+dt(p.repasse_data),c:'ok',v:r};
   if(p.repasse_data)return {t:'libera em '+dt(p.repasse_data),c:'warn',v:r};
   return {t:'ainda sem data de liberação',c:'warn',v:r};}
 function devPagoRepasse(){const vm=new Map((data.vendas_dev||[]).map(p=>[p.pedido_id,p]));
   const l=(data.devolucoes||[]).map(d=>({d,p:vm.get(d.pedido_id)})).filter(x=>x.p&&faseDev(x.d,x.p).k==='pago');
   if(!l.length)return '';
-  const pend=l.filter(x=>x.p.repasse_liberado!==true).length;
-  return '<div class="panel" style="border-color:'+(pend?'rgba(244,63,94,.45)':'var(--line)')+'"><h2>Devoluções que o comprador não enviou<small>a venda ficou paga · confira se o ML liberou o dinheiro · '+pend+' ainda não liberada(s)</small></h2><div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Venda</th><th>Produto</th><th class="r">Venda</th><th class="r">Líquido</th><th class="r">Repasse</th><th>Dinheiro</th></tr></thead><tbody>'+
+  const difDe=x=>(x.p.liquido!=null&&x.p.repasse!=null)?Math.round((+x.p.liquido-(+x.p.repasse))*100)/100:0;const pend=l.filter(x=>difDe(x)>0.5).length;
+  return '<div class="panel" style="border-color:'+(pend?'rgba(244,63,94,.45)':'var(--line)')+'"><h2>Devoluções que o comprador não enviou<small>a venda ficou paga · confira se o ML pagou certo · '+pend+' com valor a menos</small></h2><div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Venda</th><th>Produto</th><th class="r">Venda</th><th class="r">Líquido</th><th class="r">Repasse</th><th>Dinheiro</th></tr></thead><tbody>'+
   l.map(({d,p})=>{const s=repStatus(p),id=p.venda_id||p.pedido_id,i0=(p.itens||[])[0]||{};const dif=(p.liquido!=null&&s.v!=null)?Math.round((+p.liquido-s.v)*100)/100:0;
-    return '<tr><td data-l="Venda" class="num">'+dt(p.data_pedido)+'<br><small class="sync">#'+esc(id)+'</small>'+cpBtn(id)+'</td><td class="full prod">'+esc(i0.titulo||'—')+'<small>'+esc(i0.sku||'')+'</small></td><td data-l="Venda" class="r num">'+brl(p.total)+'</td><td data-l="Líquido" class="r num">'+(p.liquido!=null?brl(p.liquido):'—')+'</td><td data-l="Repasse" class="r num">'+(s.v!=null?brl(s.v):'—')+(dif>0.5?'<br><small class="sync" style="color:var(--warn,#f2a600)">'+brl(dif)+' a menos que o líquido</small>':'')+'</td><td data-l="Dinheiro"><span class="pill '+s.c+'">'+esc(s.t)+'</span></td></tr>';}).join('')+
-  '</tbody></table></div><p class="sync" style="margin-top:8px">O ML encerrou a devolução porque o comprador não postou e diz que te devolveu o dinheiro. Se aparecer "já devia ter liberado" ou repasse a menos, abra a venda no ML e cobre.</p></div>';}
+    return '<tr><td data-l="Venda" class="num">'+dt(p.data_pedido)+'<br><small class="sync">#'+esc(id)+'</small>'+cpBtn(id)+'</td><td class="full prod">'+esc(i0.titulo||'—')+'<small>'+esc(i0.sku||'')+'</small></td><td data-l="Venda" class="r num">'+brl(p.total)+'</td><td data-l="Líquido" class="r num">'+(p.liquido!=null?brl(p.liquido):'—')+'</td><td data-l="Repasse" class="r num">'+(s.v!=null?brl(s.v):'—')+(dif>0.5?'<br><small class="sync" style="color:var(--warn,#f2a600)">'+brl(dif)+' a menos — veja os ajustes no Mercado Pago</small>':'')+'</td><td data-l="Dinheiro"><span class="pill '+s.c+'">'+esc(s.t)+'</span></td></tr>';}).join('')+
+  '</tbody></table></div><p class="sync" style="margin-top:8px">O ML encerrou a devolução porque o comprador não postou e diz que te devolveu o dinheiro. Se o repasse veio a menos, abra a venda no Mercado Pago, toque em <b>Histórico</b> ("valor ajustado") e veja o que foi descontado: tarifa de devolução cobrada sem o comprador ter enviado é indevida e dá para contestar.</p></div>';}
 function devolucoes(){
   const vm=new Map((data.vendas_dev||[]).map(p=>[p.pedido_id,p])); (data.pedidos||[]).forEach(g=>(g.pedidos||[]).forEach(id=>{if(!vm.has(id))vm.set(id,g);}));
   const cdf=mapaCustos(), cfg=data.config||{};
