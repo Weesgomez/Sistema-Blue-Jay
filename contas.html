@@ -75,6 +75,8 @@ button,input,select{font:inherit;color:inherit}
     <button class="tab" data-t="pedidos">Pedidos</button>
     <button class="tab" data-t="entregas">Entregas<span class="badge z" id="b-ent">0</span></button>
     <button class="tab" data-t="cancel">Cancelamentos<span class="badge z" id="b-can">0</span></button>
+    <button class="tab" data-t="repasse">Repasse</button>
+    <button class="tab" data-t="lucro">Custos e lucro<span class="badge z" id="b-luc">0</span></button>
     <button class="tab" data-t="atend">Mensagens e reclamações<span class="badge z" id="b-at">0</span></button>
   </div>
   <div id="out"><div class="msg">Carregando dados…</div></div>
@@ -106,6 +108,7 @@ button,input,select{font:inherit;color:inherit}
 
 <style>
 .tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center}
+.tools input[type=checkbox]{flex:none;width:18px;height:18px;padding:0}
 .tools input{flex:1 1 240px;background:var(--p);border:1px solid var(--line2);border-radius:10px;padding:10px 12px;font-size:16px}
 .tbl{width:100%;border-collapse:collapse;font-size:14px}
 .tbl th{text-align:left;color:var(--soft);font-weight:600;font-size:12px;padding:8px;border-bottom:1px solid var(--line2);white-space:nowrap}
@@ -140,6 +143,27 @@ button.c{font:inherit;color:inherit;width:100%}
 .empty{color:var(--mute);padding:10px 0}
 </style>
 
+<style>
+.c li.clk{cursor:pointer;border-radius:6px;padding:3px 6px;margin:0 -6px}
+.c li.clk:hover{background:var(--p3);color:var(--ink)}
+.c li.sel{background:var(--acbg);color:var(--ink)}
+.wf{display:grid;gap:2px;font-size:15px}
+.wf div{display:flex;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px}
+.wf .neg{color:var(--soft)}.wf .tot{background:var(--p3);font-weight:700}.wf .fin{background:var(--okbg);color:var(--ok);font-weight:800;font-size:18px}
+.wf .fin.ruim{background:var(--badbg);color:var(--bad)}
+.form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:end}
+@media(max-width:700px){.form{grid-template-columns:minmax(0,1fr)}}
+.form label{display:block;font-size:13px;color:var(--soft);margin-bottom:4px}
+.in{width:100%;background:var(--p2);border:1px solid var(--line2);border-radius:9px;padding:9px 10px;font-size:16px}
+.in.cst{max-width:120px;text-align:right}
+.in.vazio{border-color:rgba(245,158,11,.6)}
+.btn.pri{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:700}
+.ok-msg{color:var(--ok);font-size:13px;margin-left:8px}
+.dia{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;padding:10px 4px;border-bottom:1px solid var(--line);align-items:center;cursor:pointer}
+.dia:hover{background:var(--p2)}
+.dia b{font-size:15px}
+.note{font-size:13px;color:var(--soft);background:var(--p2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}
+</style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 {
@@ -196,6 +220,21 @@ function prazoInfo(p){
   if(d===hoje+86400000) return {k:'amanha',txt:'Amanhã até '+hora,cls:'ok'};
   return {k:'depois',txt:'Até '+dt(pz),cls:'ok'};
 }
+// custo por SKU: exato primeiro, depois regras com * (a mais específica vence)
+function mapaCustos(){
+  const ex=new Map(), regras=[];
+  (data.custos||[]).forEach(c=>{ if(c.sku.includes('*')) regras.push({re:new RegExp('^'+c.sku.split('*').map(x=>x.replace(/[.+?^${}()|[\]\\]/g,'\\$&')).join('.*')+'$','i'),n:c.sku.replace(/\*/g,'').length,c:+c.custo}); else ex.set(c.sku.toLowerCase(),+c.custo); });
+  regras.sort((a,b)=>b.n-a.n);
+  return sku=>{ if(!sku) return null; const k=sku.toLowerCase(); if(ex.has(k)) return ex.get(k); const r=regras.find(r=>r.re.test(sku)); return r?r.c:null; };
+}
+// lucro de um pedido: o que caiu na conta − custo das peças − imposto − embalagem − entrega Flex
+function contaPedido(p,custoDe){
+  const cfg=data.config||{}, tot=+p.total||0;
+  const receb=p.repasse!=null?+p.repasse:(tot-(+p.taxa_venda||0)-(+p.frete||0));
+  let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i.sku); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
+  const imp=tot*(+cfg.imposto_pct||0)/100, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
+  return {tot,receb,ml:tot-receb,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.repasse==null};
+}
 let sb=null, data=null, per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 
@@ -228,7 +267,7 @@ async function carregar(){
 
 function filtrar(a){ return mp==='todos'?a:a.filter(x=>x.marketplace===mp); }
 
-function desenhar(){
+function desenhar(soBadges){
   if(!data) return;
   const peds=filtrar(data.pedidos).filter(p=>!(p.status==='cancelled'&&classeCanc(p)==='interno')), validos=peds.filter(p=>p.status!=='cancelled');
   const contas=(data.contas||[]).map(c=>c.apelido).filter(Boolean).join(', ');
@@ -239,22 +278,26 @@ function desenhar(){
   const atr=pend.filter(p=>prazoInfo(p).k==='atrasado').length;
   $('#b-ent').textContent=atr?atr+' atrasado'+(atr>1?'s':''):pend.length; $('#b-ent').className='badge'+(atr?'':' z');
   const nc=peds.filter(p=>p.status==='cancelled').length; $('#b-can').textContent=nc;
+  const cdf=mapaCustos(); const sem=new Set(); validos.forEach(p=>(p.itens||[]).forEach(i=>{if(cdf(i.sku)==null) sem.add(i.sku||i.titulo);}));
+  $('#b-luc').textContent=sem.size?sem.size+' sem custo':'ok'; $('#b-luc').className='badge'+(sem.size?'':' z');
   $('#b-at').textContent=at; $('#b-at').className='badge'+(at?'':' z');
-  if(tab==='geral') geral(peds,validos); else if(tab==='pedidos') pedidos(peds); else if(tab==='entregas') entregas(validos,pend); else if(tab==='cancel') cancelamentos(peds); else atend();
+  if(soBadges) return;
+  if(tab==='geral') geral(peds,validos); else if(tab==='pedidos') pedidos(peds); else if(tab==='entregas') entregas(validos,pend); else if(tab==='cancel') cancelamentos(peds); else if(tab==='repasse') repasse(validos); else if(tab==='lucro') lucro(validos); else atend();
 }
 
 function geral(peds,v){
   const fat=v.reduce((s,p)=>s+(+p.total||0),0), tx=v.reduce((s,p)=>s+(+p.taxa_venda||0),0), fr=v.reduce((s,p)=>s+(+p.frete||0),0);
-  const liq=fat-tx-fr, canc=peds.length-v.length, un=v.reduce((s,p)=>s+(p.itens||[]).reduce((a,i)=>a+(+i.qtd||0),0),0);
+  const cdf=mapaCustos(), cs=v.map(p=>contaPedido(p,cdf)), rec=cs.reduce((s,c)=>s+c.receb,0), luc=cs.reduce((s,c)=>s+c.lucro,0), faltaC=cs.filter(c=>c.falta).length;
+  const liq=rec, canc=peds.length-v.length, un=v.reduce((s,p)=>s+(p.itens||[]).reduce((a,i)=>a+(+i.qtd||0),0),0);
   const semFrete=v.filter(p=>p.frete==null&&p.envio_tipo!=='self_service').length;
   out.innerHTML=`
   <div class="kpis">
     <div class="k main"><span>Faturamento</span><b class="num">${brl(fat)}</b><small>${int(v.length)} pedidos pagos</small></div>
-    <div class="k pos"><span>Líquido (sem custo do produto)</span><b class="num">${brl(liq)}</b><small>${fat?Math.round(liq/fat*100):0}% do faturamento</small></div>
+    <div class="k pos"><span>Lucro final</span><b class="num">${brl(luc)}</b><small>${faltaC?`⚠ ${int(faltaC)} pedidos sem custo cadastrado`:(fat?Math.round(luc/fat*100)+'% do faturamento':'')}</small></div>
     <div class="k"><span>Ticket médio</span><b class="num">${brl(v.length?fat/v.length:0)}</b><small>${int(un)} peças vendidas</small></div>
     <div class="k neg"><span>Cancelados</span><b class="num">${int(canc)}</b><small>${peds.length?Math.round(canc/peds.length*100):0}% dos pedidos</small></div>
-    <div class="k"><span>Tarifas de venda</span><b class="num">${brl(tx)}</b><small>${fat?(tx/fat*100).toFixed(1):0}% do faturamento</small></div>
-    <div class="k"><span>Frete pago por você</span><b class="num">${brl(fr)}</b><small>${semFrete?`${int(semFrete)} pedidos ainda sem valor de frete`:'Flex não entra aqui'}</small></div>
+    <div class="k"><span>Repasse do Mercado Livre</span><b class="num">${brl(rec)}</b><small>o que cai na conta · ${fat?Math.round(rec/fat*100):0}% da venda</small></div>
+    <div class="k"><span>Tarifas e frete do ML</span><b class="num">${brl(fat-rec)}</b><small>${fat?((fat-rec)/fat*100).toFixed(1):0}% do faturamento</small></div>
     <div class="k"><span>Reclamações abertas</span><b class="num">${int(filtrar(data.reclamacoes).length)}</b><small>devoluções e mediações</small></div>
     <div class="k"><span>Conversas sem resposta</span><b class="num">${int(convs().filter(c=>c.pend).length)}</b><small>pós-venda, últimos 15 dias</small></div>
   </div>
@@ -285,10 +328,10 @@ function linhaPedido(p,comPrazo){
   return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td>
   <td class="full prod">${esc(i0.titulo||'—')}${it.length>1?` <span class="pill">+${it.length-1}</span>`:''}<small>${esc(i0.sku||'sem SKU')}${i0.variacao?' · '+esc(i0.variacao):''} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.pedido_id)}/detalhe" target="_blank" rel="noopener">#${esc(p.pedido_id)}</a></small></td>
   <td data-l="Qtd" class="r num">${int(q)}</td><td data-l="Total" class="r num">${brl(p.total)}</td><td data-l="Tarifa" class="r num">${brl(p.taxa_venda)}</td>
-  <td data-l="Frete" class="r num">${p.frete==null?'—':brl(p.frete)}</td><td data-l="Líquido" class="r num"><b>${brl(p.liquido)}</b></td>
+  <td data-l="Frete" class="r num">${p.frete==null?'—':brl(p.frete)}</td><td data-l="Repasse" class="r num"><b>${brl(p.repasse??p.liquido)}</b>${p.repasse==null?'*':''}</td>
   <td data-l="Envio">${esc(tipoNome(p.envio_tipo))}<br>${comPrazo?(()=>{const z=prazoInfo(p);return `<span class="pill ${z.cls}">${esc(z.txt)}</span>`})():(()=>{const r=rotuloEnvio(p);return `<span class="pill ${r[1]}">${esc(r[0])}</span>`})()}</td><td data-l="Status">${pill(PED,p.status)}</td></tr>`;
 }
-function tabela(lista,comPrazo){ return `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th class="r">Qtd</th><th class="r">Total</th><th class="r">Tarifa</th><th class="r">Frete</th><th class="r">Líquido</th><th>Envio</th><th>Status</th></tr></thead><tbody>${lista.map(p=>linhaPedido(p,comPrazo)).join('')||'<tr><td class="full empty" colspan="9">Nenhum pedido.</td></tr>'}</tbody></table></div>`; }
+function tabela(lista,comPrazo){ return `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th class="r">Qtd</th><th class="r">Total</th><th class="r">Tarifa</th><th class="r">Frete</th><th class="r">Repasse</th><th>Envio</th><th>Status</th></tr></thead><tbody>${lista.map(p=>linhaPedido(p,comPrazo)).join('')||'<tr><td class="full empty" colspan="9">Nenhum pedido.</td></tr>'}</tbody></table></div>`; }
 
 function pedidos(peds){
   const q=busca.trim().toLowerCase();
@@ -298,19 +341,120 @@ function pedidos(peds){
   const m=$('#mais'); if(m) m.addEventListener('click',()=>{lim+=200;pedidos(peds);});
 }
 
+let entSel=null;
 function entregas(v,pend){
   const grupos={};
   v.forEach(p=>{const t=tipoNome(p.envio_tipo);(grupos[t]=grupos[t]||{n:0,st:{}}).n++;const s=rotuloEnvio(p)[0];grupos[t].st[s]=(grupos[t].st[s]||0)+1;});
   const ordem=Object.entries(grupos).sort((a,b)=>b[1].n-a[1].n);
   const GR=[['atrasado','Atrasados','bad'],['hoje','Postar hoje','warn'],['amanha','Podem ir amanhã','ok'],['depois','Prazo mais para frente (produção)','ok'],['sem','Sem prazo informado','']];
   const porPrazo={}; pend.forEach(p=>{const k=prazoInfo(p).k;(porPrazo[k]=porPrazo[k]||[]).push(p);});
-  out.innerHTML=`<div class="cards">${ordem.map(([t,g])=>`<div class="c"><h3>${esc(t)}</h3><div class="big num">${int(g.n)}</div><ul>${Object.entries(g.st).sort((a,b)=>b[1]-a[1]).map(([s,n])=>`<li><span>${esc(s)}</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`).join('')||'<div class="empty">Sem pedidos no período.</div>'}</div>
+  const selLista=entSel?v.filter(p=>tipoNome(p.envio_tipo)===entSel.t&&rotuloEnvio(p)[0]===entSel.s):[];
+  out.innerHTML=`<div class="cards">${ordem.map(([t,g])=>`<div class="c"><h3>${esc(t)}</h3><div class="big num">${int(g.n)}</div><ul>${Object.entries(g.st).sort((a,b)=>b[1]-a[1]).map(([s,n])=>`<li class="clk ${entSel&&entSel.t===t&&entSel.s===s?'sel':''}" data-et="${esc(t)}" data-es="${esc(s)}" title="Ver pedidos"><span>${esc(s)} ›</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`).join('')||'<div class="empty">Sem pedidos no período.</div>'}</div>
+  ${entSel?`<div class="panel" id="entsel"><h2>${esc(entSel.t)} · ${esc(entSel.s)}<small>${int(selLista.length)} pedidos</small> <button class="btn" id="entx" style="float:right;min-height:32px;padding:4px 10px">Fechar ✕</button></h2>${tabela(selLista)}</div>`:''}
   <div class="panel"><h2>Precisam ser enviados<small>${int(pend.length)} pedidos · separados pelo prazo de postagem do ML</small></h2>
   <div class="cards" style="margin:4px 0 6px">${GR.filter(g=>porPrazo[g[0]]).map(g=>`<div class="c"><h3><span class="pill ${g[2]}">${esc(g[1])}</span></h3><div class="big num">${int(porPrazo[g[0]].length)}</div><ul>${Object.entries(porPrazo[g[0]].reduce((m,p)=>{const t=tipoNome(p.envio_tipo);m[t]=(m[t]||0)+1;return m;},{})).map(([t,n])=>`<li><span>${esc(t)}</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`).join('')}</div>
   ${GR.filter(g=>porPrazo[g[0]]).map(g=>`<h2 style="font-size:14px;margin:16px 0 6px"><span class="pill ${g[2]}">${esc(g[1])}</span> ${int(porPrazo[g[0]].length)}</h2>${tabela(porPrazo[g[0]].sort((a,b)=>new Date(a.envio_prazo||a.data_pedido)-new Date(b.envio_prazo||b.data_pedido)),true)}`).join('')||'<div class="empty">Nada pendente de envio. 👍</div>'}
-  <p class="sync" style="margin-top:12px">O prazo vem do próprio Mercado Livre (data limite para postar). Pedidos que já foram postados e estão no centro ou na lista de coleta do ML não aparecem aqui.</p></div>`;
+  <p class="sync" style="margin-top:12px">Clique numa linha dos quadros acima para ver os pedidos. O prazo vem do próprio Mercado Livre (data limite para postar). Pedidos que já foram postados e estão no centro ou na lista de coleta do ML não aparecem aqui.</p></div>`;
+  out.querySelectorAll('li.clk').forEach(li=>li.addEventListener('click',()=>{const t=li.dataset.et,s=li.dataset.es;entSel=(entSel&&entSel.t===t&&entSel.s===s)?null:{t,s};entregas(v,pend);const e=$('#entsel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'});}));
+  const x=$('#entx'); if(x) x.addEventListener('click',()=>{entSel=null;entregas(v,pend);});
 }
 
+let diaSel=null;
+function repasse(v){
+  const lib=v.filter(p=>p.repasse_liberado===true), semInfo=v.filter(p=>p.repasse==null);
+  const al=filtrar(data.a_liberar||[]).filter(p=>p.repasse!=null);
+  const soma=(l,f)=>l.reduce((s,p)=>s+(+p[f]||0),0), hoje=ini(Date.now());
+  const em7=al.filter(p=>p.repasse_data&&ini(p.repasse_data)<=hoje+7*86400000);
+  const dias={}; al.forEach(p=>{const k=p.repasse_data?ini(p.repasse_data):0;(dias[k]=dias[k]||[]).push(p);});
+  const det=v.filter(p=>p.repasse!=null).sort((a,b)=>new Date(b.data_pedido)-new Date(a.data_pedido));
+  out.innerHTML=`<div class="kpis">
+    <div class="k main"><span>A liberar (todos os períodos)</span><b class="num">${brl(soma(al,'repasse'))}</b><small>${int(al.length)} vendas aguardando liberação</small></div>
+    <div class="k"><span>Libera nos próximos 7 dias</span><b class="num">${brl(soma(em7,'repasse'))}</b><small>${int(em7.length)} vendas</small></div>
+    <div class="k pos"><span>Já liberado (vendas do período)</span><b class="num">${brl(soma(lib,'repasse'))}</b><small>${int(lib.length)} vendas</small></div>
+    <div class="k"><span>Tarifas e frete descontados</span><b class="num">${brl(det.reduce((s,p)=>s+(+p.total||0)-(+p.repasse||0),0))}</b><small>vendas do período com repasse conhecido</small></div>
+  </div>
+  ${(data.repasse_pendente_busca||0)>0?`<div class="note">⏳ Ainda buscando o repasse de ${int(data.repasse_pendente_busca)} vendas no Mercado Livre. Os números vão se completando a cada atualização automática (a cada 15 minutos).</div>`:''}
+  <div class="grid2">
+  <div class="panel"><h2>Agenda de liberação<small>quando o dinheiro fica disponível · clique no dia</small></h2>
+    ${Object.keys(dias).sort((a,b)=>a-b).map(k=>{const l=dias[k],d=+k;const nome=!d?'Sem data':d<hoje?'Já devia ter liberado ('+dia(new Date(d))+')':d===hoje?'Hoje':d===hoje+86400000?'Amanhã':new Date(d).toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'});
+      return `<div class="dia" data-d="${d}"><span>${esc(nome)}</span><span class="sync">${int(l.length)} vendas</span><b class="num">${brl(soma(l,'repasse'))}</b></div>${diaSel===d?`<div style="padding:4px 0 12px">${l.map(p=>`<div class="rows"><div class="r"><div class="t">${esc((p.itens||[])[0]?.titulo||'—')}<br><small>#${esc(p.pedido_id)} · venda ${brl(p.total)}</small></div><div class="num">${brl(p.repasse)}</div></div></div>`).join('')}</div>`:''}`;}).join('')||'<div class="empty">Nada a liberar no momento.</div>'}
+  </div>
+  <div class="panel"><h2>Como funciona</h2><p class="sync" style="font-size:14px;line-height:1.6">O <b>repasse</b> é o valor que o Mercado Livre deposita na sua conta do Mercado Pago depois de descontar a tarifa de venda e o frete. A data de liberação também vem do ML. Normalmente libera alguns dias após a entrega ao comprador.<br><br>Vendas canceladas ou devolvidas não entram aqui.</p></div>
+  </div>
+  <div class="panel"><h2>Detalhamento por venda<small>período selecionado</small></h2>
+  <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th class="r">Venda</th><th class="r">Descontos ML</th><th class="r">Repasse</th><th>Libera em</th><th>Situação</th></tr></thead><tbody>
+  ${det.slice(0,lim).map(p=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.pedido_id)}/detalhe" target="_blank" rel="noopener">#${esc(p.pedido_id)}</a></small></td><td data-l="Venda" class="r num">${brl(p.total)}</td><td data-l="Descontos" class="r num">− ${brl((+p.total||0)-(+p.repasse||0))}</td><td data-l="Repasse" class="r num"><b>${brl(p.repasse)}</b></td><td data-l="Libera em" class="num">${p.repasse_data?dt(p.repasse_data):'—'}</td><td data-l="Situação">${p.repasse_liberado?'<span class="pill ok">Liberado</span>':'<span class="pill warn">A liberar</span>'}</td></tr>`;}).join('')||'<tr><td class="full empty" colspan="7">Ainda sem repasses neste período.</td></tr>'}
+  </tbody></table></div>${det.length>lim?`<button class="btn more" id="mais">Mostrar mais (${int(det.length-lim)})</button>`:''}${semInfo.length?`<p class="sync" style="margin-top:10px">${int(semInfo.length)} vendas do período ainda sem informação de repasse.</p>`:''}</div>`;
+  out.querySelectorAll('.dia').forEach(e=>e.addEventListener('click',()=>{const d=+e.dataset.d;diaSel=diaSel===d?null:d;repasse(v);}));
+  const m=$('#mais'); if(m) m.addEventListener('click',()=>{lim+=200;repasse(v);});
+}
+
+let soSem=false, lucLim=30;
+function lucro(v){
+  const cdf=mapaCustos(), cfg=data.config||{}, cs=v.map(p=>({p,c:contaPedido(p,cdf)}));
+  const S=f=>cs.reduce((s,x)=>s+x.c[f],0), fat=S('tot'), luc=S('lucro');
+  // SKUs vendidos no período
+  const m=new Map(); v.forEach(p=>(p.itens||[]).forEach(i=>{const k=i.sku||'';const o=m.get(k)||{sku:k,t:i.titulo,q:0,f:0};o.q+=+i.qtd||0;o.f+=(+i.preco||0)*(+i.qtd||0);m.set(k,o);}));
+  const exatos=new Map((data.custos||[]).filter(c=>!c.sku.includes('*')).map(c=>[c.sku.toLowerCase(),+c.custo]));
+  let skus=[...m.values()].sort((a,b)=>b.q-a.q); const nSem=skus.filter(o=>cdf(o.sku)==null).length;
+  if(soSem) skus=skus.filter(o=>cdf(o.sku)==null);
+  const regras=(data.custos||[]).filter(c=>c.sku.includes('*'));
+  const val=x=>x==null||x===''?'':String(x).replace('.',',');
+  out.innerHTML=`
+  <div class="grid2">
+  <div class="panel"><h2>Lucro do período<small>vendas pagas</small></h2>
+    <div class="wf">
+      <div><span>Faturamento</span><b class="num">${brl(fat)}</b></div>
+      <div class="neg"><span>− Tarifas e frete do Mercado Livre</span><span class="num">${brl(S('ml'))}</span></div>
+      <div class="tot"><span>= Repasse (cai na conta)</span><span class="num">${brl(S('receb'))}</span></div>
+      <div class="neg"><span>− Custo dos produtos</span><span class="num">${brl(S('cp'))}</span></div>
+      <div class="neg"><span>− Imposto (${val(cfg.imposto_pct||0)}% sobre a venda)</span><span class="num">${brl(S('imp'))}</span></div>
+      <div class="neg"><span>− Embalagem</span><span class="num">${brl(S('emb'))}</span></div>
+      <div class="neg"><span>− Entregas Flex</span><span class="num">${brl(S('flex'))}</span></div>
+      <div class="fin ${luc<0?'ruim':''}"><span>= Lucro final</span><span class="num">${brl(luc)}</span></div>
+    </div>
+    <p class="sync" style="margin-top:8px">Margem: <b>${fat?(luc/fat*100).toFixed(1):0}%</b>${nSem?` · <span style="color:var(--warn)">${int(nSem)} produtos sem custo — o lucro está maior do que o real até você preencher</span>`:''}${cs.some(x=>x.c.estimado)?' · algumas vendas ainda usam repasse estimado':''}</p>
+  </div>
+  <div class="panel"><h2>Imposto e custos fixos por pedido</h2>
+    <div class="form">
+      <div><label for="c-imp">Imposto (% sobre a venda)</label><input class="in" id="c-imp" inputmode="decimal" value="${esc(val(cfg.imposto_pct))}" placeholder="ex.: 6"></div>
+      <div><label for="c-emb">Embalagem por pedido (R$)</label><input class="in" id="c-emb" inputmode="decimal" value="${esc(val(cfg.custo_embalagem))}" placeholder="ex.: 1,50"></div>
+      <div><label for="c-flex">Custo por entrega Flex (R$)</label><input class="in" id="c-flex" inputmode="decimal" value="${esc(val(cfg.custo_flex))}" placeholder="ex.: 8"></div>
+    </div>
+    <div style="margin-top:12px"><button class="btn pri" id="s-cfg">Salvar</button><span class="ok-msg" id="m-cfg"></span></div>
+    <div class="note">No Simples Nacional o imposto é uma porcentagem do faturamento, que muda conforme a faixa de receita. Confira o seu percentual com o contador (aparece na guia do DAS).</div>
+  </div>
+  </div>
+  <div class="panel"><h2>Custo de cada produto<small>custo por unidade: peça + estampa/DTF</small></h2>
+    <div class="tools"><label style="display:flex;gap:6px;align-items:center;font-size:14px;color:var(--soft)"><input type="checkbox" id="sosem" ${soSem?'checked':''}> Mostrar só os sem custo (${int(nSem)})</label><span style="flex:1"></span><button class="btn pri" id="s-cst">Salvar custos</button><span class="ok-msg" id="m-cst"></span></div>
+    <div class="note">Dica: em vez de preencher tamanho por tamanho, crie uma <b>regra com *</b>. Exemplo: <b>*-over</b> vale para todos os SKUs que terminam em "-over" (p-guns-over, m-zombie-over…). O custo de um SKU preenchido na tabela sempre vence a regra.</div>
+    <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>SKU / produto</th><th class="r">Vendidos</th><th class="r">Preço médio</th><th class="r">Custo unitário</th><th class="r">Lucro por unidade</th></tr></thead><tbody>
+    ${skus.slice(0,300).map(o=>{const ex=exatos.get((o.sku||'').toLowerCase()), cr=cdf(o.sku), pm=o.q?o.f/o.q:0;
+      const linhas=cs.filter(x=>(x.p.itens||[]).some(i=>(i.sku||'')===o.sku)); const recU=linhas.length?linhas.reduce((s,x)=>s+x.c.receb-x.c.imp,0)/linhas.reduce((s,x)=>s+(x.p.itens||[]).reduce((a,i)=>a+(+i.qtd||0),0),0):0;
+      return `<tr><td class="full prod">${esc(o.sku||'(sem SKU)')}<small>${esc(o.t||'')}</small></td><td data-l="Vendidos" class="r num">${int(o.q)}</td><td data-l="Preço médio" class="r num">${brl(pm)}</td>
+      <td data-l="Custo" class="r">${o.sku?`<input class="in cst ${cr==null?'vazio':''}" data-sku="${esc(o.sku)}" inputmode="decimal" value="${esc(val(ex))}" placeholder="${cr!=null&&ex==null?esc(val(cr))+' (regra)':'R$'}">`:'<span class="sync">sem SKU</span>'}</td>
+      <td data-l="Lucro/un." class="r num">${cr==null?'—':brl(recU-cr-(+cfg.custo_embalagem||0))}</td></tr>`;}).join('')||'<tr><td class="full empty" colspan="5">Nenhum produto.</td></tr>'}
+    </tbody></table></div>
+    <h2 style="font-size:15px;margin:18px 0 8px">Regras com *</h2>
+    <div id="regras">${regras.map(r=>`<div class="tools"><input class="in" style="max-width:220px" value="${esc(r.sku)}" disabled><input class="in cst" data-sku="${esc(r.sku)}" inputmode="decimal" value="${esc(val(r.custo))}"><button class="btn" data-rm="${esc(r.sku)}">Remover</button></div>`).join('')}</div>
+    <div class="tools"><input class="in" id="nr-sku" style="max-width:220px" placeholder="ex.: *-over"><input class="in cst" id="nr-c" inputmode="decimal" placeholder="R$"><button class="btn" id="nr-add">Adicionar regra</button></div>
+  </div>
+  <div class="panel"><h2>Lucro por pedido<small>${int(cs.length)} vendas</small></h2>
+    <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th class="r">Venda</th><th class="r">Repasse</th><th class="r">Custo</th><th class="r">Imposto</th><th class="r">Lucro</th></tr></thead><tbody>
+    ${cs.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · #${esc(p.pedido_id)}</small></td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Repasse" class="r num">${brl(c.receb)}${c.estimado?'*':''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td></tr>`;}).join('')}
+    </tbody></table></div>${cs.length>lucLim?`<button class="btn more" id="mais">Mostrar mais (${int(cs.length-lucLim)})</button>`:''}<p class="sync" style="margin-top:8px">* repasse estimado (o ML ainda não informou o valor exato).</p></div>`;
+  const post=async(body)=>{const {data:{session}}=await sb.auth.getSession();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify(body)});const j=await r.json();if(!r.ok) throw new Error(j.erro||'Erro');return j;};
+  $('#sosem').addEventListener('change',e=>{soSem=e.target.checked;lucro(v);});
+  $('#s-cfg').addEventListener('click',async()=>{const b=$('#s-cfg');b.disabled=true;try{await post({acao:'salvar_config',config:{imposto_pct:$('#c-imp').value,custo_embalagem:$('#c-emb').value,custo_flex:$('#c-flex').value}});data.config={imposto_pct:+$('#c-imp').value.replace(',','.')||0,custo_embalagem:+$('#c-emb').value.replace(',','.')||0,custo_flex:+$('#c-flex').value.replace(',','.')||0};lucro(v);$('#m-cfg').textContent='Salvo ✔';}catch(e){$('#m-cfg').textContent=e.message;b.disabled=false;}});
+  const salvarCustos=async(extra,rem)=>{const lista=[...out.querySelectorAll('input.cst[data-sku]')].filter(i=>i.value.trim()!=='').map(i=>({sku:i.dataset.sku,custo:i.value}));if(extra) lista.push(extra);await post({acao:'salvar_custos',custos:lista,remover:rem||[]});
+    const mapa=new Map((data.custos||[]).map(c=>[c.sku,c]));lista.forEach(c=>mapa.set(c.sku,{sku:c.sku,custo:+String(c.custo).replace(',','.')}));(rem||[]).forEach(s=>mapa.delete(s));data.custos=[...mapa.values()];};
+  $('#s-cst').addEventListener('click',async()=>{const b=$('#s-cst');b.disabled=true;try{await salvarCustos();lucro(v);desenharBadges();$('#m-cst').textContent='Custos salvos ✔';}catch(e){$('#m-cst').textContent=e.message;b.disabled=false;}});
+  $('#nr-add').addEventListener('click',async()=>{const k=$('#nr-sku').value.trim(),c=$('#nr-c').value.trim();if(!k||!c){$('#nr-sku').focus();return;}try{await salvarCustos({sku:k,custo:c});lucro(v);desenharBadges();}catch(e){alertar(e.message);}});
+  out.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',async()=>{try{await salvarCustos(null,[b.dataset.rm]);lucro(v);desenharBadges();}catch(e){alertar(e.message);}}));
+  const mm=$('#mais'); if(mm) mm.addEventListener('click',()=>{lucLim+=100;lucro(v);});
+}
+function alertar(t){const m=$('#m-cst');if(m)m.textContent=t;}
+function desenharBadges(){desenhar(true);}
 let cvis='antes';
 function cancelamentos(peds){
   const c=peds.filter(p=>p.status==='cancelled');
