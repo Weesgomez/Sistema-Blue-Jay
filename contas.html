@@ -147,6 +147,8 @@ button.c{font:inherit;color:inherit;width:100%}
 #nova-versao{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:50;display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--p);border:1px solid var(--ac);border-radius:12px;padding:10px 14px;box-shadow:0 10px 30px rgba(0,0,0,.5);font-size:14px}
 #nova-versao button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer;min-height:38px}
 #nova-versao small{color:var(--mute)}
+.clk-h{cursor:pointer;border-radius:8px}
+.clk-h:hover .sync,.clk-h.sel .sync{color:var(--ac2)}
 .qx{display:inline-block;background:var(--ac);color:#fff;font-weight:700;font-size:12px;line-height:1;padding:4px 7px;border-radius:6px;margin-right:7px;vertical-align:2px}
 .cp{border:0;background:none;color:var(--mute);cursor:pointer;font-size:13px;padding:2px 5px;margin-left:2px;border-radius:5px;min-height:0;vertical-align:baseline}
 .cp:hover{color:var(--ink);background:var(--p3)}
@@ -419,22 +421,29 @@ function pedidos(peds){
   const m=$('#mais'); if(m) m.addEventListener('click',()=>{lim+=200;pedidos(peds);});
 }
 
-let entSel=null;
+let entSel=null, przSel=null;
 function entregas(v,pend){
   const grupos={};
   v.forEach(p=>{const t=tipoNome(p.envio_tipo);(grupos[t]=grupos[t]||{n:0,st:{}}).n++;const s=rotuloEnvio(p)[0];grupos[t].st[s]=(grupos[t].st[s]||0)+1;});
   const ordem=Object.entries(grupos).sort((a,b)=>b[1].n-a[1].n);
   const GR=[['atrasado','Atrasados','bad'],['hoje','Postar hoje','warn'],['amanha','Podem ir amanhã','ok'],['depois','Prazo mais para frente (produção)','ok'],['sem','Sem prazo informado','']];
   const porPrazo={}; pend.forEach(p=>{const k=prazoInfo(p).k;(porPrazo[k]=porPrazo[k]||[]).push(p);});
+  const ordPr=l=>l.slice().sort((a,b)=>new Date(a.envio_prazo||a.data_pedido)-new Date(b.envio_prazo||b.data_pedido));
+  const przLista=przSel&&porPrazo[przSel.k]?ordPr(porPrazo[przSel.k].filter(p=>!przSel.t||tipoNome(p.envio_tipo)===przSel.t)):null;
+  const przNome=przSel?((GR.find(g=>g[0]===przSel.k)||[,''])[1]+(przSel.t?' · '+przSel.t:'')):'';
   const selLista=entSel?v.filter(p=>tipoNome(p.envio_tipo)===entSel.t&&rotuloEnvio(p)[0]===entSel.s):[];
   out.innerHTML=`<div class="cards">${ordem.map(([t,g])=>`<div class="c"><h3>${esc(t)}</h3><div class="big num">${int(g.n)}</div><ul>${Object.entries(g.st).sort((a,b)=>b[1]-a[1]).map(([s,n])=>`<li class="clk ${entSel&&entSel.t===t&&entSel.s===s?'sel':''}" data-et="${esc(t)}" data-es="${esc(s)}" title="Ver pedidos"><span>${esc(s)} ›</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`).join('')||'<div class="empty">Sem pedidos no período.</div>'}</div>
   ${entSel?`<div class="panel" id="entsel"><h2>${esc(entSel.t)} · ${esc(entSel.s)}<small>${int(selLista.length)} pedidos</small> <button class="btn" id="entx" style="float:right;min-height:32px;padding:4px 10px">Fechar ✕</button></h2>${tabela(selLista)}</div>`:''}
   <div class="panel"><h2>Precisam ser enviados<small>${int(pend.length)} pedidos · separados pelo prazo de postagem do ML</small></h2>
-  <div class="cards" style="margin:4px 0 6px">${GR.filter(g=>porPrazo[g[0]]).map(g=>`<div class="c"><h3><span class="pill ${g[2]}">${esc(g[1])}</span></h3><div class="big num">${int(porPrazo[g[0]].length)}</div><ul>${Object.entries(porPrazo[g[0]].reduce((m,p)=>{const t=tipoNome(p.envio_tipo);m[t]=(m[t]||0)+1;return m;},{})).map(([t,n])=>`<li><span>${esc(t)}</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`).join('')}</div>
+  <div class="cards" style="margin:4px 0 6px">${GR.filter(g=>porPrazo[g[0]]).map(g=>`<div class="c"><h3 class="clk-h ${przSel&&przSel.k===g[0]&&!przSel.t?'sel':''}" data-pk="${g[0]}" title="Ver todos"><span class="pill ${g[2]}">${esc(g[1])}</span> <span class="sync">ver todos ›</span></h3><div class="big num">${int(porPrazo[g[0]].length)}</div><ul>${Object.entries(porPrazo[g[0]].reduce((m,p)=>{const t=tipoNome(p.envio_tipo);m[t]=(m[t]||0)+1;return m;},{})).map(([t,n])=>`<li class="clk ${przSel&&przSel.k===g[0]&&przSel.t===t?'sel':''}" data-pk="${g[0]}" data-pt="${esc(t)}" title="Ver pedidos"><span>${esc(t)} ›</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`).join('')}</div>
+  ${przLista?`<div class="panel" id="przsel" style="border-color:var(--ac)"><h2>${esc(przNome)}<small>${int(przLista.length)} pedidos</small> <button class="btn" id="przx" style="float:right;min-height:32px;padding:4px 10px">Fechar ✕</button></h2>${tabela(przLista,true)}</div>`:''}
   ${GR.filter(g=>porPrazo[g[0]]).map(g=>`<h2 style="font-size:14px;margin:16px 0 6px"><span class="pill ${g[2]}">${esc(g[1])}</span> ${int(porPrazo[g[0]].length)}</h2>${tabela(porPrazo[g[0]].sort((a,b)=>new Date(a.envio_prazo||a.data_pedido)-new Date(b.envio_prazo||b.data_pedido)),true)}`).join('')||'<div class="empty">Nada pendente de envio. 👍</div>'}
   <p class="sync" style="margin-top:12px">Clique numa linha dos quadros acima para ver os pedidos. O prazo vem do próprio Mercado Livre (data limite para postar). Pedidos que já foram postados e estão no centro ou na lista de coleta do ML não aparecem aqui.</p></div>`;
-  out.querySelectorAll('li.clk').forEach(li=>li.addEventListener('click',()=>{const t=li.dataset.et,s=li.dataset.es;entSel=(entSel&&entSel.t===t&&entSel.s===s)?null:{t,s};entregas(v,pend);const e=$('#entsel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'});}));
+  out.querySelectorAll('li.clk[data-et]').forEach(li=>li.addEventListener('click',()=>{const t=li.dataset.et,s=li.dataset.es;entSel=(entSel&&entSel.t===t&&entSel.s===s)?null:{t,s};entregas(v,pend);const e=$('#entsel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'});}));
   const x=$('#entx'); if(x) x.addEventListener('click',()=>{entSel=null;entregas(v,pend);});
+  out.querySelectorAll('[data-pk]').forEach(el=>el.addEventListener('click',()=>{const k=el.dataset.pk,t=el.dataset.pt||null;
+    przSel=(przSel&&przSel.k===k&&przSel.t===t)?null:{k,t};entregas(v,pend);const e=$('#przsel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'});}));
+  const px=$('#przx'); if(px) px.addEventListener('click',()=>{przSel=null;entregas(v,pend);});
 }
 
 let diaSel=null;
