@@ -360,8 +360,8 @@ function contaDevolucao(p,custoDe){
 }
 // em que pé está a devolução
 function faseDev(d){
-  const conf=['ok_estoque','defeito','nao_chegou','encerrado'].includes(d.etapa);
-  if(conf) return {k:'resolvida',t:{ok_estoque:'Voltou para o estoque',defeito:'Com defeito / avariado',nao_chegou:'Não chegou',encerrado:'Encerrada'}[d.etapa],c:d.etapa==='ok_estoque'?'ok':d.etapa==='encerrado'?'':'bad'};
+  const conf=['recebido','ok_estoque','defeito','nao_chegou','encerrado'].includes(d.etapa);
+  if(conf) return {k:'resolvida',t:{recebido:'Recebido — conferido',ok_estoque:'Voltou para o estoque',defeito:'Com defeito / avariado',nao_chegou:'Não chegou',encerrado:'Encerrada'}[d.etapa],c:(d.etapa==='ok_estoque'||d.etapa==='recebido')?'ok':d.etapa==='encerrado'?'':'bad'};
   if(d.etapa==='recebido'||d.chegou_em||d.dev_status==='delivered') return {k:'chegou',t:d.etapa==='recebido'?'Recebido — falta conferir':'Chegou para você — conferir',c:'warn'};
   if(d.dev_status==='sem_devolucao') return {k:'sem',t:d.reclamacao_status==='closed'?'Encerrada sem envio de volta':'Sem envio de volta (ainda)',c:''};
   if(['cancelled','expired','failed'].includes(d.dev_status)) return {k:'sem',t:'Devolução cancelada / expirada',c:''};
