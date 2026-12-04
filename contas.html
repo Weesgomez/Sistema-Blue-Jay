@@ -240,21 +240,28 @@ function prazoInfo(p){
 // Em regra, o custo é por peça e multiplica pelo kit (Kit 3, kit10…). SKU exato já é o custo total do item.
 const kitQtd=i=>{const m=String(i.titulo||'').match(/\bkit\s*(?:c\/\s*)?(\d{1,3})\b/i)||String(i.sku||'').match(/kit-?(\d{1,3})/i);const n=m?+m[1]:1;return n>0&&n<=500?n:1;};
 const semAcento=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+// custo de cada produto na data da venda: usa o histórico (custo antigo vale para vendas feitas antes da troca)
 function mapaCustos(){
+  const atual=new Map((data.custos||[]).map(c=>[String(c.sku).trim(),+c.custo]));
+  const hist=new Map();
+  (data.custos_hist||[]).forEach(h=>{const k=String(h.sku).trim();if(!hist.has(k))hist.set(k,[]);hist.get(k).push({c:h.custo==null?null:+h.custo,ate:new Date(h.ate).getTime()});});
+  hist.forEach(l=>l.sort((a,b)=>a.ate-b.ate));
+  const eff=(k,q)=>{if(q!=null){const l=hist.get(k);if(l){const h=l.find(x=>x.ate>q);if(h)return h.c;}}return atual.has(k)?atual.get(k):null;};
   const ex=new Map(), regras=[];
-  (data.custos||[]).forEach(c=>{
-    const k=c.sku.trim();
-    if(/^titulo:/i.test(k)){ const ws=semAcento(k.slice(7)).split(/[\s,]+/).filter(Boolean); const pos=ws.filter(w=>!w.startsWith('-')).map(w=>w.split('/')), neg=ws.filter(w=>w.startsWith('-')&&w.length>1).map(w=>w.slice(1)); regras.push({t:pos,neg,n:100*(pos.length+neg.length)+k.length,c:+c.custo}); }
-    else if(k.includes('*')) regras.push({re:new RegExp('^'+k.split('*').map(x=>x.replace(/[.+?^${}()|[\]\\]/g,'\\$&')).join('.*')+'$','i'),n:k.replace(/\*/g,'').length,c:+c.custo});
-    else ex.set(k.toLowerCase(),+c.custo);
+  new Set([...atual.keys(),...hist.keys()]).forEach(k=>{
+    if(/^titulo:/i.test(k)){ const ws=semAcento(k.slice(7)).split(/[\s,]+/).filter(Boolean); const pos=ws.filter(w=>!w.startsWith('-')).map(w=>w.split('/')), neg=ws.filter(w=>w.startsWith('-')&&w.length>1).map(w=>w.slice(1)); regras.push({k,t:pos,neg,n:100*(pos.length+neg.length)+k.length}); }
+    else if(k.includes('*')) regras.push({k,re:new RegExp('^'+k.split('*').map(x=>x.replace(/[.+?^${}()|[\]\\]/g,'\\$&')).join('.*')+'$','i'),n:k.replace(/\*/g,'').length});
+    else ex.set(k.toLowerCase(),k);
   });
   regras.sort((a,b)=>b.n-a.n);
-  return item=>{
+  return (item,quando)=>{
+    const q=quando?new Date(quando).getTime():null;
     const it=typeof item==='string'?{sku:item}:(item||{}); const sku=it.sku||'', tt=semAcento(it.titulo);
-    if(sku&&ex.has(sku.toLowerCase())) return ex.get(sku.toLowerCase());
-    if(it.item_id&&ex.has('mlb:'+String(it.item_id).toLowerCase())) return ex.get('mlb:'+String(it.item_id).toLowerCase());
-    const r=regras.find(r=>r.t?(r.t.every(alts=>alts.some(w=>tt.includes(w)))&&!r.neg.some(w=>tt.includes(w))):(sku&&r.re.test(sku)));
-    return r?r.c*kitQtd(it):null;
+    let v;
+    if(sku&&ex.has(sku.toLowerCase())&&(v=eff(ex.get(sku.toLowerCase()),q))!=null) return v;
+    if(it.item_id&&ex.has('mlb:'+String(it.item_id).toLowerCase())&&(v=eff(ex.get('mlb:'+String(it.item_id).toLowerCase()),q))!=null) return v;
+    for(const r of regras){ if(r.t?(r.t.every(alts=>alts.some(w=>tt.includes(w)))&&!r.neg.some(w=>tt.includes(w))):(sku&&r.re.test(sku))){ v=eff(r.k,q); if(v!=null) return v*kitQtd(it); } }
+    return null;
   };
 }
 // lucro de um pedido: o que caiu na conta − custo das peças − imposto − embalagem − entrega Flex
@@ -266,7 +273,7 @@ function contaPedido(p,custoDe){
   // o lucro usa o Total do detalhe da venda (o que o ML repassa). A conferência compara as tarifas e o frete
   // mostrados na venda com o que o ML lançou de fato no Faturamento; se cobrou a mais, aparece como divergência.
   const cf=conferir(p), receb=esperado, recebido=cf?esperado-cf.excesso:null;
-  let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
+  let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i,p.data_pedido); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
   const imp=cfg.imposto_ativo===0?0:tot*(+cfg.imposto_pct||0)/100, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
@@ -471,7 +478,7 @@ function repasse(v){
   const m=$('#mais'); if(m) m.addEventListener('click',()=>{lim+=200;repasse(v);});
 }
 
-let subLuc='pedidos', lucLim=30, mcf={kw:'',ord:'fat',tam:true}, mcLim=100,
+let corrigirPassado=false, subLuc='pedidos', lucLim=30, mcf={kw:'',ord:'fat',tam:true}, mcLim=100,
   mcPill=(x,grande)=>`<span style="color:${x<10?'var(--bad)':x<20?'var(--warn)':'var(--ok)'};font-weight:${grande?700:600}">${x.toLocaleString('pt-BR',{maximumFractionDigits:1,minimumFractionDigits:1})}%</span>`, cf={kw:'',neg:'',vis:'sem',st:'ativos'}, pf={kw:'',neg:'',so:'todos'}, selec=new Set();
 // chave de custo de um produto: SKU, ou o próprio anúncio quando não há SKU
 const chaveProd=o=>o.sku?o.sku:(o.item_id?'mlb:'+o.item_id:'');
@@ -558,8 +565,10 @@ function lucro(v){
       <input class="in cst" id="b-c" inputmode="decimal" placeholder="R$ por peça" style="max-width:150px">
       <button class="btn pri" id="b-ap" ${selec.size?'':'disabled'}>Aplicar custo aos selecionados</button>
       <button class="btn" id="b-rg" ${cf.kw.trim()?'':'disabled'} title="Vale também para anúncios futuros com essas palavras">Salvar como regra</button>
+      <label class="sw" title="Ligado: o valor novo vale também para as vendas antigas (use para corrigir um custo que estava errado). Desligado: o valor novo vale só daqui para frente."><input type="checkbox" id="corr-p" ${corrigirPassado?'checked':''}> Corrigir também as vendas passadas</label>
       <span class="ok-msg" id="m-cst"></span>
     </div>
+    <p class="sync" style="margin:-4px 0 12px">Ao mudar um custo, o valor novo vale para as vendas <b>a partir de agora</b>; as vendas antigas continuam com o custo da época. Para consertar um custo errado desde o início, marque "Corrigir também as vendas passadas" antes de salvar.</p>
     <div style="overflow-x:auto;margin-top:8px"><table class="tbl"><thead><tr><th style="width:36px"><input type="checkbox" id="sel-all" ${todosSel?'checked':''} aria-label="Selecionar todos"></th><th>Anúncio</th><th class="r">Preço</th><th class="r">Vendidos</th><th class="r">No período</th><th class="r">Custo do item</th><th class="r">Custo por peça</th></tr></thead><tbody>
     ${lista.slice(0,lucLim*10).map(o=>{const ex=o.chave?exatos.get(o.chave.toLowerCase()):undefined, k=kitQtd(o);
       return `<tr><td><input type="checkbox" class="sel" data-k="${esc(o.chave)}" ${selec.has(o.chave)?'checked':''} ${o.chave?'':'disabled'}></td>
@@ -630,7 +639,12 @@ function lucro(v){
     try{await post({acao:'salvar_config',config:{imposto_ativo:liga?1:0}});}catch(_){ }});
   out.querySelectorAll('#lsub button').forEach(b=>b.addEventListener('click',()=>{subLuc=b.dataset.l;lucro(v);}));
   const post=async(body)=>{const {data:{session}}=await sb.auth.getSession();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify(body)});const j=await r.json();if(!r.ok) throw new Error(j.erro||'Erro');return j;};
-  const guardar=(lista,rem)=>{const mapa=new Map((data.custos||[]).map(c=>[c.sku,c]));lista.forEach(c=>mapa.set(c.sku,{sku:c.sku,custo:+String(c.custo).replace(',','.')}));(rem||[]).forEach(s=>mapa.delete(s));data.custos=[...mapa.values()];};
+  const guardar=(lista,rem)=>{const mapa=new Map((data.custos||[]).map(c=>[c.sku,c])), agora=new Date().toISOString(), toc=[...lista.map(c=>c.sku),...(rem||[])];
+    if(corrigirPassado) data.custos_hist=(data.custos_hist||[]).filter(h=>!toc.includes(h.sku));
+    else toc.forEach(k=>{const old=mapa.get(k), nv=lista.find(c=>c.sku===k);const nvv=nv?+String(nv.custo).replace(',','.'):undefined;
+      if(old&&+old.custo!==nvv)(data.custos_hist=data.custos_hist||[]).push({sku:k,custo:+old.custo,ate:agora});});
+    corrigirPassado=false;lista.forEach(c=>mapa.set(c.sku,{sku:c.sku,custo:+String(c.custo).replace(',','.')}));(rem||[]).forEach(s=>mapa.delete(s));data.custos=[...mapa.values()];};
+  on('#corr-p','change',e=>{corrigirPassado=e.target.checked;});
   const refaz=(msg)=>{lucro(v);desenharBadges();if(msg){const m=$('#m-cst');if(m)m.textContent=msg;}};
   const num=t=>{const x=Number(String(t||'').trim().replace(/\./g,'').replace(',','.'));return isFinite(x)&&x>=0&&String(t).trim()!==''?x:null;};
   // filtros
@@ -646,23 +660,23 @@ function lucro(v){
   // aplicar em massa: custo por peça × kit de cada item, gravado no próprio produto
   on('#b-ap','click',async()=>{const c=num($('#b-c').value);if(c==null){$('#b-c').focus();$('#m-cst').textContent='Digite o custo por peça.';return;}
     const alvo=todos.filter(o=>selec.has(o.chave)); const linhas=alvo.map(o=>({sku:o.chave,custo:Math.round(c*kitQtd(o)*100)/100,descricao:(o.titulo||'').slice(0,200)}));
-    const b=$('#b-ap');b.disabled=true;try{await post({acao:'salvar_custos',custos:linhas});guardar(linhas);selec.clear();refaz(`Custo aplicado em ${linhas.length} produtos ✔`);}catch(e){$('#m-cst').textContent=e.message;b.disabled=false;}});
+    const b=$('#b-ap');b.disabled=true;try{await post({acao:'salvar_custos',corrigir_passado:corrigirPassado,custos:linhas});guardar(linhas);selec.clear();refaz(`Custo aplicado em ${linhas.length} produtos ✔`);}catch(e){$('#m-cst').textContent=e.message;b.disabled=false;}});
   // salvar o filtro como regra para anúncios futuros
   on('#b-rg','click',async()=>{const c=num($('#b-c').value);if(c==null){$('#b-c').focus();$('#m-cst').textContent='Digite o custo por peça.';return;}
     const kw=semAcento(cf.kw).split(/[\s,]+/).filter(Boolean), ng=palavrasNeg(cf.neg);
     const regra='titulo:'+kw.join(' ')+(ng.length?' '+ng.map(w=>'-'+w).join(' '):'');
-    try{await post({acao:'salvar_custos',custos:[{sku:regra,custo:c}]});guardar([{sku:regra,custo:c}]);refaz(`Regra "${regra}" salva ✔`);}catch(e){$('#m-cst').textContent=e.message;}});
+    try{await post({acao:'salvar_custos',corrigir_passado:corrigirPassado,custos:[{sku:regra,custo:c}]});guardar([{sku:regra,custo:c}]);refaz(`Regra "${regra}" salva ✔`);}catch(e){$('#m-cst').textContent=e.message;}});
   // edições da tabela e das regras
   // edição direta em cada anúncio: digita o custo por peça e salva ao lado (ou Enter)
   out.querySelectorAll('.ed').forEach(box=>{const i=box.querySelector('.ed-in'),b=box.querySelector('.ed-ok'),orig=i.value;
     const salvar=async()=>{const c=num(i.value);if(c==null){i.focus();return;}const kit=+i.dataset.kit||1;const linha={sku:i.dataset.k,custo:Math.round(c*kit*100)/100};
-      b.disabled=true;b.textContent='…';try{await post({acao:'salvar_custos',custos:[linha]});guardar([linha]);b.textContent='Salvo ✔';b.classList.add('ok');setTimeout(()=>{lucro(v);desenharBadges();},700);}catch(e){b.textContent='Erro';b.disabled=false;$('#m-cst').textContent=e.message;}};
+      b.disabled=true;b.textContent='…';try{await post({acao:'salvar_custos',corrigir_passado:corrigirPassado,custos:[linha]});guardar([linha]);b.textContent='Salvo ✔';b.classList.add('ok');setTimeout(()=>{lucro(v);desenharBadges();},700);}catch(e){b.textContent='Erro';b.disabled=false;$('#m-cst').textContent=e.message;}};
     i.addEventListener('input',()=>{b.disabled=i.value.trim()===orig||num(i.value)==null;b.textContent='Salvar';});
     i.addEventListener('keydown',e=>{if(e.key==='Enter'&&!b.disabled){e.preventDefault();salvar();}});
     b.addEventListener('click',salvar);});
   // clicar no anúncio leva direto ao campo de custo
   out.querySelectorAll('tr td.prod').forEach(td=>{const i=td.closest('tr').querySelector('.ed-in');if(i){td.style.cursor='pointer';td.title='Clique para editar o custo';td.addEventListener('click',()=>{i.focus();i.select();});}});
-  out.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',async()=>{try{await post({acao:'salvar_custos',custos:[],remover:[b.dataset.rm]});guardar([],[b.dataset.rm]);refaz('Regra removida');}catch(e){$('#m-cst').textContent=e.message;}}));
+  out.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',async()=>{try{await post({acao:'salvar_custos',corrigir_passado:corrigirPassado,custos:[],remover:[b.dataset.rm]});guardar([],[b.dataset.rm]);refaz('Regra removida');}catch(e){$('#m-cst').textContent=e.message;}}));
   on('#s-cfg','click',async()=>{const b=$('#s-cfg');b.disabled=true;try{await post({acao:'salvar_config',config:{imposto_pct:$('#c-imp').value,custo_embalagem:$('#c-emb').value,custo_flex:$('#c-flex').value}});data.config={imposto_pct:num($('#c-imp').value)||0,custo_embalagem:num($('#c-emb').value)||0,custo_flex:num($('#c-flex').value)||0};lucro(v);$('#m-cfg').textContent='Salvo ✔';}catch(e){$('#m-cfg').textContent=e.message;b.disabled=false;}});
   const mm=$('#mais'); if(mm) mm.addEventListener('click',()=>{lucLim+=100;lucro(v);});
   const ligaP=(id,campo)=>{const i=$(id);if(!i)return;let tmo;i.addEventListener('input',()=>{clearTimeout(tmo);tmo=setTimeout(()=>{pf[campo]=i.value;lucLim=30;lucro(v);const n=$(id);n.focus();n.setSelectionRange(n.value.length,n.value.length);},250);});};
