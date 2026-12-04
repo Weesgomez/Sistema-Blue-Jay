@@ -253,10 +253,10 @@ function contaPedido(p,custoDe){
   const cfg=data.config||{}, tot=+p.total||0;
   // Flex: o frete da entrega (pago pelo cliente ou bancado pelo ML) entra para você
   const fFlex=p.envio_tipo==='self_service'?(+p.frete_flex||0):0;
-  const receb=tot-(+p.taxa_venda||0)-(+p.frete||0)+fFlex;
+  const receb=tot-(+p.taxa_venda||0)-(+p.frete||0)-(+p.desconto_vendedor||0)+fFlex;
   let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
   const imp=tot*(+cfg.imposto_pct||0)/100, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
-  return {tot,receb,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service'};
+  return {tot,receb,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
 let sb=null, data=null, per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
@@ -284,10 +284,29 @@ async function carregar(){
     const r=await fetch(`${API}?de=${encodeURIComponent(de.toISOString())}&ate=${encodeURIComponent(ate.toISOString())}`,{headers:{Authorization:'Bearer '+session.access_token}});
     const j=await r.json();
     if(!r.ok){out.innerHTML=`<div class="msg err">${esc(j.erro||'Erro ao carregar')}</div>`;return;}
+    j.pedidos=agrupar(j.pedidos); j.a_enviar_antigos=agrupar(j.a_enviar_antigos); j.a_liberar=agrupar(j.a_liberar);
     data=j; data._de=de; data._ate=ate; lim=100; desenhar();
   }catch(e){ out.innerHTML='<div class="msg err">Sem conexão com o servidor. Tente “Atualizar”.</div>'; }
 }
 
+// junta os pedidos do mesmo pacote numa venda só, como aparece no Mercado Livre
+function agrupar(lista){
+  const m=new Map();
+  (lista||[]).forEach(p=>{
+    const vid=p.venda_id||p.pedido_id, k=vid+(p.status==='cancelled'?'#c':'');
+    let g=m.get(k);
+    if(!g){g={...p,pedido_id:vid,venda_id:vid,pedidos:[],itens:[],total:0,taxa_venda:0,frete:0,frete_flex:0,desconto_vendedor:0,liquido:0,_semFrete:false};m.set(k,g);}
+    g.pedidos.push(p.pedido_id);
+    g.itens=g.itens.concat(p.itens||[]);
+    ['total','taxa_venda','frete','frete_flex','desconto_vendedor','liquido'].forEach(f=>{g[f]=Math.round(((+g[f]||0)+(+p[f]||0))*100)/100;});
+    if(p.frete==null&&p.envio_tipo!=='self_service') g._semFrete=true;
+    if(p.repasse_liberado===false) g.repasse_liberado=false;
+    if(p.repasse_data&&(!g.repasse_data||p.repasse_data>g.repasse_data)) g.repasse_data=p.repasse_data;
+    if(new Date(p.data_pedido)<new Date(g.data_pedido)) g.data_pedido=p.data_pedido;
+  });
+  return [...m.values()].map(g=>({...g,frete:g._semFrete?null:g.frete,ids:[g.venda_id,...g.pedidos].join(' ')})).sort((a,b)=>new Date(b.data_pedido)-new Date(a.data_pedido));
+}
+const numVenda=p=>`#${esc(p.venda_id||p.pedido_id)}${p.pedidos&&p.pedidos.length>1?` · pacote com ${p.pedidos.length} pedidos`:''}`;
 function filtrar(a){ return mp==='todos'?a:a.filter(x=>x.marketplace===mp); }
 
 function desenhar(soBadges){
@@ -349,7 +368,7 @@ function geral(peds,v){
 function linhaPedido(p,comPrazo){
   const it=p.itens||[], q=it.reduce((a,i)=>a+(+i.qtd||0),0), i0=it[0]||{};
   return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td>
-  <td class="full prod">${esc(i0.titulo||'—')}${it.length>1?` <span class="pill">+${it.length-1}</span>`:''}<small>${esc(i0.sku||'sem SKU')}${i0.variacao?' · '+esc(i0.variacao):''} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.pedido_id)}/detalhe" target="_blank" rel="noopener">#${esc(p.pedido_id)}</a></small></td>
+  <td class="full prod">${esc(i0.titulo||'—')}${it.length>1?` <span class="pill">+${it.length-1}</span>`:''}<small>${esc(i0.sku||'sem SKU')}${i0.variacao?' · '+esc(i0.variacao):''} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.pedido_id)}/detalhe" target="_blank" rel="noopener">Venda #${esc(p.pedido_id)}</a>${p.pedidos&&p.pedidos.length>1?' · pacote com '+p.pedidos.length+' pedidos':''}</small></td>
   <td data-l="Qtd" class="r num">${int(q)}</td><td data-l="Total" class="r num">${brl(p.total)}</td><td data-l="Tarifa" class="r num">${brl(p.taxa_venda)}</td>
   <td data-l="Frete" class="r num">${p.frete==null?'—':brl(p.frete)}</td><td data-l="Repasse" class="r num"><b>${brl(p.liquido)}</b>${p.frete==null&&p.envio_tipo!=='self_service'?'*':''}</td>
   <td data-l="Envio">${esc(tipoNome(p.envio_tipo))}<br>${comPrazo?(()=>{const z=prazoInfo(p);return `<span class="pill ${z.cls}">${esc(z.txt)}</span>`})():(()=>{const r=rotuloEnvio(p);return `<span class="pill ${r[1]}">${esc(r[0])}</span>`})()}</td><td data-l="Status">${pill(PED,p.status)}</td></tr>`;
@@ -358,8 +377,8 @@ function tabela(lista,comPrazo){ return `<div style="overflow-x:auto"><table cla
 
 function pedidos(peds){
   const q=busca.trim().toLowerCase();
-  const l=q?peds.filter(p=>[p.pedido_id,p.comprador,...(p.itens||[]).flatMap(i=>[i.titulo,i.sku])].join(' ').toLowerCase().includes(q)):peds;
-  out.innerHTML=`<div class="panel"><div class="tools"><input id="q" type="search" placeholder="Buscar por produto, SKU, nº do pedido ou comprador" value="${esc(busca)}"><span class="sync">${int(l.length)} pedidos</span></div>${tabela(l.slice(0,lim))}${l.length>lim?`<button class="btn more" id="mais">Mostrar mais (${int(l.length-lim)} restantes)</button>`:''}</div>`;
+  const l=q?peds.filter(p=>[p.ids||p.pedido_id,p.comprador,...(p.itens||[]).flatMap(i=>[i.titulo,i.sku])].join(' ').toLowerCase().includes(q)):peds;
+  out.innerHTML=`<div class="panel"><div class="tools"><input id="q" type="search" placeholder="Buscar por produto, SKU, nº da venda/pedido ou comprador" value="${esc(busca)}"><span class="sync">${int(l.length)} pedidos</span></div>${tabela(l.slice(0,lim))}${l.length>lim?`<button class="btn more" id="mais">Mostrar mais (${int(l.length-lim)} restantes)</button>`:''}</div>`;
   const i=$('#q'); i.addEventListener('input',()=>{busca=i.value;lim=100;pedidos(peds);const n=$('#q');n.focus();n.setSelectionRange(n.value.length,n.value.length);});
   const m=$('#mais'); if(m) m.addEventListener('click',()=>{lim+=200;pedidos(peds);});
 }
@@ -400,7 +419,7 @@ function repasse(v){
   <div class="grid2">
   <div class="panel"><h2>Agenda de liberação<small>quando o dinheiro fica disponível · clique no dia</small></h2>
     ${Object.keys(dias).sort((a,b)=>a-b).map(k=>{const l=dias[k],d=+k;const nome=!d?'Sem data':d<hoje?'Já devia ter liberado ('+dia(new Date(d))+')':d===hoje?'Hoje':d===hoje+86400000?'Amanhã':new Date(d).toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'});
-      return `<div class="dia" data-d="${d}"><span>${esc(nome)}</span><span class="sync">${int(l.length)} vendas</span><b class="num">${brl(soma(l,'liquido'))}</b></div>${diaSel===d?`<div style="padding:4px 0 12px">${l.map(p=>`<div class="rows"><div class="r"><div class="t">${esc((p.itens||[])[0]?.titulo||'—')}<br><small>#${esc(p.pedido_id)} · venda ${brl(p.total)}</small></div><div class="num">${brl(p.liquido)}</div></div></div>`).join('')}</div>`:''}`;}).join('')||'<div class="empty">Nada a liberar no momento.</div>'}
+      return `<div class="dia" data-d="${d}"><span>${esc(nome)}</span><span class="sync">${int(l.length)} vendas</span><b class="num">${brl(soma(l,'liquido'))}</b></div>${diaSel===d?`<div style="padding:4px 0 12px">${l.map(p=>`<div class="rows"><div class="r"><div class="t">${esc((p.itens||[])[0]?.titulo||'—')}<br><small>Venda ${numVenda(p)} · ${brl(p.total)}</small></div><div class="num">${brl(p.liquido)}</div></div></div>`).join('')}</div>`:''}`;}).join('')||'<div class="empty">Nada a liberar no momento.</div>'}
   </div>
   <div class="panel"><h2>Como funciona</h2><p class="sync" style="font-size:14px;line-height:1.6">O <b>repasse</b> aqui é o valor da venda menos a tarifa e o frete cobrados pelo Mercado Livre. A <b>data de liberação</b> vem do Mercado Pago. Normalmente libera alguns dias após a entrega ao comprador.<br><br>Vendas canceladas ou devolvidas não entram aqui.</p></div>
   </div>
@@ -426,7 +445,7 @@ function lucro(v){
   const cdf=mapaCustos(), cfg=data.config||{}, cs=v.map(p=>({p,c:contaPedido(p,cdf)}));
   const S=f=>cs.reduce((s,x)=>s+x.c[f],0), fat=S('tot'), luc=S('lucro');
   const pkw=semAcento(pf.kw).split(/\s+/).filter(Boolean), png=palavrasNeg(pf.neg);
-  const csF=cs.filter(({p,c})=>{const t=semAcento((p.itens||[]).map(i=>(i.titulo||'')+' '+(i.sku||'')).join(' ')+' '+p.pedido_id);
+  const csF=cs.filter(({p,c})=>{const t=semAcento((p.itens||[]).map(i=>(i.titulo||'')+' '+(i.sku||'')).join(' ')+' '+(p.ids||p.pedido_id));
     return pkw.every(w=>t.includes(w))&&!png.some(w=>temPalavra(t,w))&&(pf.so==='todos'||(pf.so==='prej'?c.lucro<0:c.falta));});
   const FS=f=>csF.reduce((s,x)=>s+x.c[f],0);
   const exatos=new Map((data.custos||[]).filter(c=>!c.sku.includes('*')&&!/^titulo:/i.test(c.sku)).map(c=>[c.sku.toLowerCase(),+c.custo]));
@@ -521,7 +540,7 @@ function lucro(v){
       <div class="k ${FS('lucro')<0?'neg':'pos'}"><span>Lucro</span><b class="num">${brl(FS('lucro'))}</b><small>margem ${FS('tot')?(FS('lucro')/FS('tot')*100).toFixed(1):0}%</small></div>
     </div>
     <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th>Envio</th><th class="r">Venda</th><th class="r">Repasse</th><th class="r">Custo</th><th class="r">Imposto</th><th class="r">Embal./Flex</th><th class="r">Lucro</th></tr></thead><tbody>
-    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · #${esc(p.pedido_id)}</small></td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Repasse" class="r num" title="Tarifa −${esc(brl(p.taxa_venda))} · Frete −${esc(brl(p.frete))}${c.fFlex?' · Frete Flex recebido +'+esc(brl(c.fFlex)):''}">${brl(c.receb)}${c.estimado?'*':''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?'style="color:var(--warn)" title="Inclui entrega Flex"':''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td></tr>`;}).join('')}
+    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}${(p.itens||[]).length>1?` <span class="pill">+${(p.itens||[]).length-1} itens</span>`:''}<small>${esc(i0.sku||'sem SKU')} · Venda ${numVenda(p)}</small></td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Repasse" class="r num" title="Tarifa −${esc(brl(p.taxa_venda))} · Frete −${esc(brl(p.frete))}${c.fFlex?' · Frete Flex recebido +'+esc(brl(c.fFlex)):''}">${brl(c.receb)}${c.estimado?'*':''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?'style="color:var(--warn)" title="Inclui entrega Flex"':''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td></tr>`;}).join('')}
     ${csF.length?'':'<tr><td class="full empty" colspan="9">Nenhuma venda com esse filtro.</td></tr>'}</tbody></table></div>${csF.length>lucLim?`<button class="btn more" id="mais">Mostrar mais (${int(csF.length-lucLim)})</button>`:''}<p class="sync" style="margin-top:8px">* frete ainda não informado pelo ML.</p></div>`;
   out.innerHTML=nav+(subLuc==='produtos'?secProdutos:subLuc==='resumo'?secResumo:secPedidos);
 
