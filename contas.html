@@ -259,12 +259,12 @@ function contaPedido(p,custoDe){
   // Flex: o frete da entrega (pago pelo cliente ou bancado pelo ML) entra para você
   const fFlex=p.envio_tipo==='self_service'?(+p.frete_flex||0):0;
   const esperado=tot-(+p.taxa_venda||0)-(+p.frete||0)-(+p.desconto_vendedor||0)+fFlex;
-  // o lucro usa o que caiu de verdade no Mercado Pago; sem essa informação ainda, usa o Total do ML
-  const recebido=p.repasse!=null?+p.repasse:null;
-  const receb=recebido!=null?recebido:esperado;
+  // o lucro usa o Total do detalhe da venda (o que o ML repassa). A conferência compara as tarifas e o frete
+  // mostrados na venda com o que o ML lançou de fato no Faturamento; se cobrou a mais, aparece como divergência.
+  const cf=conferir(p), receb=esperado, recebido=cf?esperado-cf.excesso:null;
   let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
   const imp=cfg.imposto_ativo===0?0:tot*(+cfg.imposto_pct||0)/100, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
-  return {tot,receb,esperado,recebido,dif:recebido!=null?Math.round((recebido-esperado)*100)/100:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
+  return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
 let sb=null, data=null, per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
@@ -298,8 +298,15 @@ async function carregar(){
 }
 
 // junta os pedidos do mesmo pacote numa venda só, como aparece no Mercado Livre
-const COB_VENDA=new Set(['CVVML','CVVPRC']);
-function cobExtras(p){return (p.cobrancas||[]).filter(c=>c&&c.debitado&&!COB_VENDA.has(c.sub)&&(+c.valor||0)>0);}
+const COB_VENDA=new Set(['CVVML','CVVPRC']), COB_ENVIO=new Set(['CXDE','CFFE','CXDI']);
+// tarifa e frete que o ML lançou no Faturamento × os que aparecem no detalhe da venda
+function conferir(p){const l=(p.cobrancas||[]).filter(c=>c&&c.debitado);if(!l.length)return null;
+  const sv=l.filter(c=>COB_VENDA.has(c.sub)).reduce((s,c)=>s+(+c.valor||0),0), se=[...new Map(l.filter(c=>COB_ENVIO.has(c.sub)).map(c=>[c.sub+'|'+c.valor+'|'+String(c.data||'').slice(0,16),c])).values()].reduce((s,c)=>s+(+c.valor||0),0);
+  const exT=Math.max(0,sv-(+p.taxa_venda||0)), exE=p.envio_tipo==='self_service'?0:Math.max(0,se-(+p.frete||0));
+  const excesso=Math.round((exT+exE)*100)/100; return {excesso:excesso>0.1?excesso:0,tarifa:sv,envio:se,exT,exE};}
+function cobExtras(p){const f=conferir(p);if(!f)return [];const o=[];
+  if(f.exE>0.1)o.push({desc:`Frete lançado ${brl(f.envio)} · na venda ${brl(p.frete)}`,valor:f.exE});
+  if(f.exT>0.1)o.push({desc:`Tarifa lançada ${brl(f.tarifa)} · na venda ${brl(p.taxa_venda)}`,valor:f.exT});return o;}
 function textoCob(p){return (p.cobrancas||[]).filter(c=>c&&c.debitado).map(c=>`${c.desc||c.sub}: ${brl(c.valor)}`).join('\n');}
 function agrupar(lista){
   const m=new Map();
@@ -420,20 +427,20 @@ function repasse(v){
   const lib=v.filter(p=>p.repasse_liberado===true), semInfo=v.filter(p=>p.repasse_data==null&&p.repasse_liberado==null);
   const al=filtrar(data.a_liberar||[]);
   const soma=(l,f)=>l.reduce((s,p)=>s+(+p[f]||0),0), somaR=l=>l.reduce((s,p)=>s+(p.repasse!=null?+p.repasse:(+p.liquido||0)),0), hoje=ini(Date.now());
-  const cdf=mapaCustos(), conf=v.map(p=>({p,c:contaPedido(p,cdf)})).filter(x=>x.c.recebido!=null), divs=conf.filter(x=>x.c.dif<-0.1).sort((a,b)=>a.c.dif-b.c.dif);
+  const cdf=mapaCustos(), conf=v.map(p=>({p,c:contaPedido(p,cdf)})).filter(x=>x.c.cf), divs=conf.filter(x=>x.c.dif<-0.1).sort((a,b)=>a.c.dif-b.c.dif);
   const tEsp=conf.reduce((s,x)=>s+x.c.esperado,0), tRec=conf.reduce((s,x)=>s+x.c.recebido,0);
   const em7=al.filter(p=>p.repasse_data&&ini(p.repasse_data)<=hoje+7*86400000);
   const dias={}; al.forEach(p=>{const k=p.repasse_data?ini(p.repasse_data):0;(dias[k]=dias[k]||[]).push(p);});
   const det=v.filter(p=>p.repasse_data!=null||p.repasse_liberado!=null).sort((a,b)=>new Date(b.data_pedido)-new Date(a.data_pedido));
-  out.innerHTML=`<div class="panel" style="border-color:${divs.length?'rgba(244,63,94,.45)':'var(--line)'}"><h2>Conferência do repasse<small>o que o ML mostra na venda × o que caiu de verdade no Mercado Pago · vendas do período</small></h2>
+  out.innerHTML=`<div class="panel" style="border-color:${divs.length?'rgba(244,63,94,.45)':'var(--line)'}"><h2>Conferência do repasse<small>tarifa e frete mostrados na venda × o que o ML lançou no Faturamento · vendas do período</small></h2>
     <div class="kpis" style="margin-bottom:8px">
       <div class="k"><span>ML mostra (Total das vendas)</span><b class="num">${brl(tEsp)}</b><small>${int(conf.length)} vendas conferidas</small></div>
-      <div class="k"><span>Caiu no Mercado Pago</span><b class="num">${brl(tRec)}</b><small>valor real recebido</small></div>
-      <div class="k ${tRec-tEsp<-0.1?'neg':'pos'}"><span>Diferença</span><b class="num">${brl(tRec-tEsp)}</b><small>${int(divs.length)} vendas com desconto a mais</small></div>
-      <div class="k"><span>Ainda sem conferência</span><b class="num">${int(v.length-conf.length)}</b><small>buscando no Mercado Pago</small></div>
+      <div class="k"><span>Depois do Faturamento</span><b class="num">${brl(tRec)}</b><small>Total menos cobranças a mais</small></div>
+      <div class="k ${tRec-tEsp<-0.1?'neg':'pos'}"><span>Diferença</span><b class="num">${brl(tRec-tEsp)}</b><small>${int(divs.length)} vendas com cobrança a mais</small></div>
+      <div class="k"><span>Ainda sem conferência</span><b class="num">${int(v.length-conf.length)}</b><small>buscando no Faturamento do ML</small></div>
     </div>
-    ${divs.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Venda</th><th class="r">ML mostra</th><th class="r">Recebido</th><th class="r">Diferença</th><th>Cobranças extras do ML</th></tr></thead><tbody>${divs.slice(0,lim).map(({p,c})=>{const ex=cobExtras(p);const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}<small>Venda ${numVenda(p)} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.venda_id||p.pedido_id)}/detalhe" target="_blank" rel="noopener">ver no ML ↗</a></small></td><td data-l="ML mostra" class="r num">${brl(c.esperado)}</td><td data-l="Recebido" class="r num">${brl(c.recebido)}</td><td data-l="Diferença" class="r num" style="color:var(--bad)"><b>${brl(c.dif)}</b></td><td data-l="Cobranças">${ex.length?ex.map(x=>`<div style="font-size:13px">${esc(x.desc||x.sub)} <b class="num">${brl(x.valor)}</b></div>`).join(''):'<span class="sync">ainda buscando o detalhe no faturamento do ML</span>'}</td></tr>`;}).join('')}</tbody></table></div>`:'<div class="empty">Nenhuma diferença encontrada nas vendas conferidas. 👍</div>'}
-    <p class="sync" style="margin-top:10px">"ML mostra" é o Total do detalhe da venda. "Recebido" é o que o Mercado Pago creditou. A diferença costuma ser cobrança feita depois da venda, como tarifa de envio extra.</p>
+    ${divs.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Venda</th><th class="r">ML mostra</th><th class="r">Após Faturamento</th><th class="r">Diferença</th><th>O que veio a mais</th></tr></thead><tbody>${divs.slice(0,lim).map(({p,c})=>{const ex=cobExtras(p);const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}<small>Venda ${numVenda(p)} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.venda_id||p.pedido_id)}/detalhe" target="_blank" rel="noopener">ver no ML ↗</a></small></td><td data-l="ML mostra" class="r num">${brl(c.esperado)}</td><td data-l="Recebido" class="r num">${brl(c.recebido)}</td><td data-l="Diferença" class="r num" style="color:var(--bad)"><b>${brl(c.dif)}</b></td><td data-l="Cobranças">${ex.length?ex.map(x=>`<div style="font-size:13px">${esc(x.desc||x.sub)} <b class="num">${brl(x.valor)}</b></div>`).join(''):'—'}</td></tr>`;}).join('')}</tbody></table></div>`:'<div class="empty">Nenhuma diferença encontrada nas vendas conferidas. 👍</div>'}
+    <p class="sync" style="margin-top:10px">"ML mostra" é o Total do detalhe da venda. A conferência soma a tarifa e o frete que o ML lançou no Faturamento para a venda; se for mais do que o detalhe mostra, a diferença aparece aqui para você contestar.</p>
   </div>
   <div class="kpis">
     <div class="k main"><span>A liberar (todos os períodos)</span><b class="num">${brl(somaR(al))}</b><small>${int(al.length)} vendas aguardando liberação</small></div>
@@ -472,7 +479,7 @@ function lucro(v){
   const S=f=>cs.reduce((s,x)=>s+x.c[f],0), fat=S('tot'), luc=S('lucro');
   const pkw=semAcento(pf.kw).split(/\s+/).filter(Boolean), png=palavrasNeg(pf.neg);
   const csF=cs.filter(({p,c})=>{const t=semAcento((p.itens||[]).map(i=>(i.titulo||'')+' '+(i.sku||'')).join(' ')+' '+(p.ids||p.pedido_id));
-    return pkw.every(w=>t.includes(w))&&!png.some(w=>temPalavra(t,w))&&(pf.so==='todos'||(pf.so==='prej'?c.lucro<0:pf.so==='div'?c.recebido!=null&&Math.abs(c.dif)>0.1:c.falta));});
+    return pkw.every(w=>t.includes(w))&&!png.some(w=>temPalavra(t,w))&&(pf.so==='todos'||(pf.so==='prej'?c.lucro<0:pf.so==='div'?c.dif<-0.1:c.falta));});
   const FS=f=>csF.reduce((s,x)=>s+x.c[f],0);
   const exatos=new Map((data.custos||[]).filter(c=>!c.sku.includes('*')&&!/^titulo:/i.test(c.sku)).map(c=>[c.sku.toLowerCase(),+c.custo]));
   // vendidos no período, por produto
@@ -562,12 +569,12 @@ function lucro(v){
     </div>
     <div class="kpis" style="margin:12px 0">
       <div class="k"><span>Vendas filtradas</span><b class="num">${brl(FS('tot'))}</b><small>${int(csF.length)} pedidos · ${int(csF.reduce((a,x)=>a+(x.p.itens||[]).reduce((b,i)=>b+(+i.qtd||0),0),0))} peças</small></div>
-      <div class="k"><span>Recebido</span><b class="num">${brl(FS('receb'))}</b><small>${FS('dif')<-0.1?`<span style="color:var(--bad)">${brl(FS('dif'))} a menos que o ML mostra</span>`:'o que caiu no Mercado Pago'}</small></div>
+      <div class="k"><span>Recebido</span><b class="num">${brl(FS('receb'))}</b><small>${FS('dif')<-0.1?`<span style="color:var(--bad)">${brl(-FS('dif'))} cobrados a mais no Faturamento</span>`:'o que caiu no Mercado Pago'}</small></div>
       <div class="k"><span>Custo + imposto</span><b class="num">${brl(FS('cp')+FS('imp')+FS('emb')+FS('flex'))}</b><small>produtos, imposto, embalagem, Flex</small></div>
       <div class="k ${FS('lucro')<0?'neg':'pos'}"><span>Lucro</span><b class="num">${brl(FS('lucro'))}</b><small>margem ${FS('tot')?(FS('lucro')/FS('tot')*100).toFixed(1):0}%</small></div>
     </div>
     <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th>Envio</th><th class="r">Venda</th><th class="r">Recebido</th><th class="r">Custo</th><th class="r">Imposto</th><th class="r">Embal./Flex</th><th class="r">Lucro</th></tr></thead><tbody>
-    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}${(p.itens||[]).length>1?` <span class="pill">+${(p.itens||[]).length-1} itens</span>`:''}<small>${esc(i0.sku||'sem SKU')} · Venda ${numVenda(p)}</small></td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Recebido" class="r num" title="${esc(textoCob(p)||('Tarifa −'+brl(p.taxa_venda)+' · Frete −'+brl(p.frete)))}">${brl(c.receb)}${c.recebido==null?'<br><small class="sync">estimado</small>':Math.abs(c.dif)>0.1?`<br><small style="color:${c.dif<0?'var(--bad)':'var(--ok)'}">ML mostra ${brl(c.esperado)} (${c.dif>0?'+':''}${brl(c.dif)})</small>`:''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?'style="color:var(--warn)" title="Inclui entrega Flex"':''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td></tr>`;}).join('')}
+    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${esc(i0.titulo||'—')}${(p.itens||[]).length>1?` <span class="pill">+${(p.itens||[]).length-1} itens</span>`:''}<small>${esc(i0.sku||'sem SKU')} · Venda ${numVenda(p)}</small></td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Recebido" class="r num" title="${esc(textoCob(p)||('Tarifa −'+brl(p.taxa_venda)+' · Frete −'+brl(p.frete)))}">${brl(c.receb)}${c.estimado?'<br><small class="sync">estimado</small>':c.dif<-0.1?`<br><small style="color:var(--bad)">Faturamento cobrou ${brl(-c.dif)} a mais</small>`:''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?'style="color:var(--warn)" title="Inclui entrega Flex"':''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td></tr>`;}).join('')}
     ${csF.length?'':'<tr><td class="full empty" colspan="9">Nenhuma venda com esse filtro.</td></tr>'}</tbody></table></div>${csF.length>lucLim?`<button class="btn more" id="mais">Mostrar mais (${int(csF.length-lucLim)})</button>`:''}<p class="sync" style="margin-top:8px">* frete ainda não informado pelo ML.</p></div>`;
   out.innerHTML=nav+(subLuc==='produtos'?secProdutos:subLuc==='resumo'?secResumo:secPedidos);
 
