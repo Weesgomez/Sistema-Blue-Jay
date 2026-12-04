@@ -360,6 +360,22 @@ function contaDevolucao(p,custoDe){
   return {dev:true,d,tot:0,receb:-mlNet,esperado:-mlNet,recebido:null,dif:0,cf:null,ml:mlNet,mlNet,temCob,fFlex:0,cp:prod,cpPeca:cp,imp:0,emb,flex,lucro:-(mlNet+prod+emb+flex),falta:perdeuPeca&&falta,estimado:false,desc:0};
 }
 // em que pé está a devolução
+// tarifa de devolução que o ML cobra na venda (e estornos dela)
+const ehTarDev=c=>c&&/devolu/i.test(c.desc||'')&&!/^cancelamento/i.test(c.desc||'');
+const ehEstTarDev=c=>c&&/^cancelamento/i.test(c.desc||'')&&/devolu/i.test(c.desc||'');
+function tarifaDev(p){const cs=(p&&p.cobrancas)||[];const ch=cs.filter(c=>c.tipo==='CHARGE'&&ehTarDev(c));const bo=cs.filter(c=>c.tipo==='BONUS'&&ehEstTarDev(c));const v=Math.round((ch.reduce((a,c)=>a+(+c.valor||0),0)-bo.reduce((a,c)=>a+(+c.valor||0),0))*100)/100;return {v,n:ch.length,estornada:bo.length>0};}
+// motivo para recorrer da tarifa (null = parece devida)
+function suspeitaDev(d,p){const t=tarifaDev(p);if(t.v<=0.01)return null;const m=(d&&d.motivo)||'';
+  if(d&&['recebido','ok_estoque'].includes(d.etapa)&&/^PDD/.test(m))return 'O comprador disse que veio com defeito, mas a peça voltou normal. Recorra da tarifa.';
+  if(d&&d.origem==='nao_entregue')return 'O pacote não foi entregue ao comprador: a tarifa de devolução não deveria ser sua.';
+  if(d&&(d.dev_status==='sem_devolucao'||['cancelled','expired','failed'].includes(d.dev_status)))return 'Cobrou devolução, mas o comprador não enviou o pacote de volta.';
+  if(t.n>1)return 'Tarifa de devolução cobrada '+t.n+' vezes na mesma venda.';
+  if(d&&d.etapa==='reembolsado')return 'O ML te reembolsou, mas a tarifa de devolução continua.';
+  return null;}
+function tarifaHtml(d,p){const t=tarifaDev(p);if(t.v<=0.01)return '';const s=suspeitaDev(d,p);return '<br><small class="sync" style="color:var(--warn,#f2a600)">tarifa de devolução '+brl(t.v)+'</small>'+(s?'<br><span class="pill bad" title="'+esc(s)+'">⚠ recorrer</span><br><small class="sync" style="display:block;max-width:220px;margin-left:auto">'+esc(s)+'</small>':'');}
+function tarifasSemDev(){const comDev=new Set((data.devolucoes||[]).map(d=>d.pedido_id));const vistos=new Set();const sem=[...(data.pedidos||[]),...(data.vendas_dev||[])].filter(p=>{if(!p||vistos.has(p.pedido_id))return false;vistos.add(p.pedido_id);return !comDev.has(p.pedido_id)&&tarifaDev(p).v>0.01;});
+  if(!sem.length)return '';
+  return '<div class="panel" style="margin-top:14px"><h2>Tarifa de devolução sem devolução registrada<small>'+sem.length+' venda(s) · confira se a cobrança é devida</small></h2>'+sem.map(p=>{const id=p.venda_id||p.pedido_id,i0=(p.itens||[])[0]||{};return '<div class="sync" style="padding:8px 0;border-top:1px solid var(--line)">'+dt(p.data_pedido)+' · Venda #'+esc(id)+cpBtn(id)+' · '+esc(i0.titulo||'')+' · <b>'+brl(tarifaDev(p).v)+'</b></div>';}).join('')+'</div>';}
 // dias para avisar o ML que o pacote voltou com problema (conte a partir da chegada)
 const PRAZO_DEV_DIAS=3;
 function faseDev(d){
@@ -382,12 +398,12 @@ function devolucoes(){
   const vm=new Map((data.vendas_dev||[]).map(p=>[p.pedido_id,p])); (data.pedidos||[]).forEach(g=>(g.pedidos||[]).forEach(id=>{if(!vm.has(id))vm.set(id,g);}));
   const cdf=mapaCustos(), cfg=data.config||{};
   const lista=filtrar((data.devolucoes||[]).map(d=>({...d,marketplace:d.marketplace||'ml'}))).map(d=>{const p=vm.get(d.pedido_id)||{};return {d,p,f:faseDev(d)};});
-  const G=[['andamento','Em andamento',x=>['aguardando','caminho','chegou','problema'].includes(x.f.k),'warn'],['aguardando','Comprador ainda não postou',x=>x.f.k==='aguardando','warn'],['caminho','A caminho de volta',x=>x.f.k==='caminho','ac'],['chegou','Chegou — conferir',x=>x.f.k==='chegou','bad'],['problema','Com problema',x=>x.f.k==='problema','bad'],['prejuizo','Prejuízos',x=>x.f.k==='prejuizo','bad'],['resolvida','Resolvidas',x=>x.f.k==='resolvida','ok'],['sem','Sem envio de volta / canceladas',x=>x.f.k==='sem',''],['todas','Todas (90 dias)',()=>true,'']];
+  const G=[['andamento','Em andamento',x=>['aguardando','caminho','chegou','problema'].includes(x.f.k),'warn'],['aguardando','Comprador ainda não postou',x=>x.f.k==='aguardando','warn'],['caminho','A caminho de volta',x=>x.f.k==='caminho','ac'],['chegou','Chegou — conferir',x=>x.f.k==='chegou','bad'],['problema','Com problema',x=>x.f.k==='problema','bad'],['prejuizo','Prejuízos',x=>x.f.k==='prejuizo','bad'],['recorrer','Recorrer tarifa',x=>!!suspeitaDev(x.d,x.p),'bad'],['tarifa','Com tarifa de devolução',x=>tarifaDev(x.p).v>0.01,'warn'],['resolvida','Resolvidas',x=>x.f.k==='resolvida','ok'],['sem','Sem envio de volta / canceladas',x=>x.f.k==='sem',''],['todas','Todas (90 dias)',()=>true,'']];
   const g=G.find(x=>x[0]===devSel)||G[0];
   const kw=semAcento(devKw).split(/\s+/).filter(Boolean);
   const sel=lista.filter(g[2]).filter(x=>{if(!kw.length)return true;const t=semAcento(((x.p.itens||[]).map(i=>i.titulo+' '+i.sku).join(' '))+' '+x.d.pedido_id+' '+(x.p.venda_id||'')+' '+(x.d.rastreio||''));return kw.every(w=>temPalavra(t,w));});
   const ultimo=d=>{const h=(d.envio_hist&&d.envio_hist.substatus_history)||[];const u=h[h.length-1];return u?`${SUBDEV[u.substatus]||u.substatus||''} · ${dt(u.date)}`:'';};
-  out.innerHTML=`<div class="cards">${G.slice(1,8).map(([k,t,fn,c])=>{const n=lista.filter(fn).length;return `<div class="c clk-c ${devSel===k?'sel':''}" data-dv="${k}" title="Ver lista"><h3><span class="pill ${c}">${esc(t)}</span></h3><div class="big num">${int(n)}</div><small class="sync">clique para ver ›</small></div>`;}).join('')}</div>
+  out.innerHTML=`<div class="cards">${G.slice(1,10).map(([k,t,fn,c])=>{const n=lista.filter(fn).length;return `<div class="c clk-c ${devSel===k?'sel':''}" data-dv="${k}" title="Ver lista"><h3><span class="pill ${c}">${esc(t)}</span></h3><div class="big num">${int(n)}</div><small class="sync">clique para ver ›</small></div>`;}).join('')}</div>
   <div class="panel"><h2>${esc(g[1])}<small>${int(sel.length)} devoluções</small></h2>
     <div style="display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-bottom:12px">
       <div class="seg" id="dv-seg" style="display:inline-flex">${G.map(([k,t])=>`<button data-dv="${k}" class="${devSel===k?'on':''}">${esc(t)}</button>`).join('')}</div>
@@ -399,10 +415,11 @@ function devolucoes(){
       <td class="full prod">${qx(p)}${esc(i0.titulo||'—')}<small>${esc(i0.sku||'')} · Venda #${esc(vid)}${cpBtn(vid)} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(vid)}/detalhe" target="_blank" rel="noopener">ver no ML ↗</a><br>${esc(MOTIVO_DEV(d.motivo))}${d.dinheiro?` · dinheiro: ${esc({retained:'retido',refunded:'devolvido ao comprador',available:'liberado para você'}[d.dinheiro]||d.dinheiro)}`:''}</small></td>
       <td data-l="Onde está"><span class="pill ${f.c}">${esc(f.t)}</span>${d.envio_status?`<br><small class="sync">${esc(ENV_DEV[d.envio_status]||d.envio_status)}${ultimo(d)?' · '+esc(ultimo(d)):''}</small>`:''}${d.chegou_em?`<br><small class="sync">chegou em ${dt(d.chegou_em)}</small>`:d.previsao?`<br><small class="sync">previsão ${dt(d.previsao)}</small>`:''}</td>
       <td data-l="Rastreio">${d.rastreio?`<span class="num">${esc(d.rastreio)}</span>${cpBtn(d.rastreio)}`:'<span class="sync">—</span>'}</td>
-      <td data-l="Venda" class="r num">${p.total!=null?brl(p.total):'—'}</td>
+      <td data-l="Venda" class="r num">${p.total!=null?brl(p.total):'—'}${tarifaHtml(d,p)}</td>
       <td data-l="Conferência"><div class="dv-ed" data-id="${esc(d.id)}"><select class="in dv-et" style="min-height:36px;padding:4px 8px">${[['','— escolher —'],['recebido','Recebi o pacote'],['ok_estoque','Voltou para o estoque'],['defeito','Com defeito / avariado'],['nao_chegou','Não chegou'],['reclamado','Avisei o ML — aguardando'],['reembolsado','ML reembolsou'],['prejuizo','ML negou — prejuízo'],['encerrado','Encerrada']].map(([k,t])=>`<option value="${k}" ${(d.etapa||'')===k?'selected':''}>${t}</option>`).join('')}</select>
         <input class="in dv-obs" placeholder="observação" value="${esc(d.obs||'')}" style="min-height:36px;margin-top:6px"><button class="btn dv-ok" style="min-height:34px;margin-top:6px">Salvar</button>${d.etapa_em?`<small class="sync" style="display:block">marcado em ${dt(d.etapa_em)}</small>`:''}</div></td></tr>`;}).join('')||'<tr><td class="full empty" colspan="6">Nenhuma devolução aqui. 👍</td></tr>'}
     </tbody></table></div>
+    ${tarifasSemDev()}
     <p class="sync" style="margin-top:10px">A situação e o rastreio vêm do Mercado Livre e atualizam sozinhos (a cada 20 minutos). Em "Sua conferência" você marca o que aconteceu quando o pacote chega. Se marcar <b>Com defeito</b> ou <b>Não chegou</b>, a devolução vai para <b>Com problema</b> com o prazo para avisar o ML. Depois marque <b>Avisei o ML</b>; se o ML reembolsar, marque <b>ML reembolsou</b> (vai para Resolvidas); se negar, <b>ML negou — prejuízo</b> (vai para Prejuízos). Enquanto não houver reembolso, o custo da peça entra como perda no lucro.</p></div>`;
   out.querySelectorAll('[data-dv]').forEach(b=>b.addEventListener('click',()=>{devSel=b.dataset.dv;devolucoes();}));
   let tmo; const ki=$('#dv-kw'); if(ki) ki.addEventListener('input',()=>{devKw=ki.value;clearTimeout(tmo);tmo=setTimeout(()=>{devolucoes();const n=$('#dv-kw');n.focus();n.setSelectionRange(n.value.length,n.value.length);},300);});
