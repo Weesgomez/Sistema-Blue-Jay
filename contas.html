@@ -464,7 +464,7 @@ function repasse(v){
   const m=$('#mais'); if(m) m.addEventListener('click',()=>{lim+=200;repasse(v);});
 }
 
-let subLuc='pedidos', lucLim=30, cf={kw:'',neg:'',vis:'sem'}, pf={kw:'',neg:'',so:'todos'}, selec=new Set();
+let subLuc='pedidos', lucLim=30, cf={kw:'',neg:'',vis:'sem',st:'ativos'}, pf={kw:'',neg:'',so:'todos'}, selec=new Set();
 // chave de custo de um produto: SKU, ou o próprio anúncio quando não há SKU
 const chaveProd=o=>o.sku?o.sku:(o.item_id?'mlb:'+o.item_id:'');
 // palavras negativas: separadas por vírgula ou espaço; número solto vale como palavra inteira
@@ -488,9 +488,13 @@ function lucro(v){
   // todos os anúncios da conta + itens vendidos de anúncios que já não existem
   const vistos=new Set((data.anuncios||[]).map(a=>a.item_id));
   const perItem=new Map(); v.forEach(p=>(p.itens||[]).forEach(i=>perItem.set(i.item_id,(perItem.get(i.item_id)||0)+(+i.qtd||0))));
-  const todos=[...(data.anuncios||[]).map(a=>{const sk=(a.skus||'').split(' ').filter(Boolean);return {item_id:a.item_id,titulo:a.titulo,sku:sk[0]||'',skus:sk,preco:a.preco,status:a.status,qtd:a.vendidos||0,chave:'mlb:'+a.item_id,qp:perItem.get(a.item_id)||0};}),
+  let todos=[...(data.anuncios||[]).map(a=>{const sk=(a.skus||'').split(' ').filter(Boolean);return {item_id:a.item_id,titulo:a.titulo,sku:sk[0]||'',skus:sk,preco:a.preco,status:a.status,qtd:a.vendidos||0,chave:'mlb:'+a.item_id,qp:perItem.get(a.item_id)||0};}),
     ...(data.skus_todos||[]).filter(o=>!vistos.has(o.item_id)).map(o=>({...o,skus:o.sku?[o.sku]:[],chave:chaveProd(o),qp:per.get(o.sku||('mlb:'+(o.item_id||'')))||0}))]
     .map(o=>({...o,custo:cdf(o)}));
+  // anúncios ativos por padrão; pausados/inativos só quando você escolher
+  const ativo=o=>o.status==='active', nAt=todosAll=>todosAll.filter(ativo).length;
+  const todosAll=todos, nAtivos=nAt(todosAll), nInat=todosAll.length-nAtivos;
+  todos=todosAll.filter(o=>cf.st==='todos'||(cf.st==='ativos'?ativo(o):!ativo(o)));
   const comC=todos.filter(o=>o.custo!=null), semC=todos.filter(o=>o.custo==null);
   let lista=cf.vis==='sem'?semC:cf.vis==='com'?comC:todos;
   lista=filtroProd(lista).sort((a,b)=>(b.qp-a.qp)||(+b.qtd-+a.qtd));
@@ -528,10 +532,12 @@ function lucro(v){
 
 `;
   const secProdutos=`  <div class="panel"><h2>Custo dos produtos<small>todos os anúncios da conta · custo por peça: peça + estampa/DTF · kits multiplicam sozinhos</small></h2>
-    <div class="seg" id="vis" style="margin-bottom:12px;display:inline-flex">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px"><div class="seg" id="st" style="display:inline-flex">
+      ${[['ativos','Ativos',nAtivos],['inativos','Pausados / inativos',nInat],['todos','Todos',todosAll.length]].map(([k,t,n])=>`<button data-st="${k}" class="${cf.st===k?'on':''}">${t} <span class="badge z">${int(n)}</span></button>`).join('')}</div>
+    <div class="seg" id="vis" style="display:inline-flex">
       <button data-v="sem" class="${cf.vis==='sem'?'on':''}">Sem custo <span class="badge ${semC.length?'':'z'}">${int(semC.length)}</span></button>
       <button data-v="com" class="${cf.vis==='com'?'on':''}">Com custo <span class="badge z">${int(comC.length)}</span></button>
-      <button data-v="todos" class="${cf.vis==='todos'?'on':''}">Todos <span class="badge z">${int(todos.length)}</span></button>
+      <button data-v="todos" class="${cf.vis==='todos'?'on':''}">Todos <span class="badge z">${int(todos.length)}</span></button></div>
     </div>
     <div class="form f3">
       <div><label for="f-kw">Palavra-chave (todas precisam aparecer)</label><input class="in" id="f-kw" value="${esc(cf.kw)}" placeholder="ex.: camiseta"></div>
@@ -588,6 +594,7 @@ function lucro(v){
   const refaz=(msg)=>{lucro(v);desenharBadges();if(msg){const m=$('#m-cst');if(m)m.textContent=msg;}};
   const num=t=>{const x=Number(String(t||'').trim().replace(/\./g,'').replace(',','.'));return isFinite(x)&&x>=0&&String(t).trim()!==''?x:null;};
   // filtros
+  out.querySelectorAll('#st button').forEach(b=>b.addEventListener('click',()=>{cf.st=b.dataset.st;selec.clear();lucro(v);}));
   out.querySelectorAll('#vis button').forEach(b=>b.addEventListener('click',()=>{cf.vis=b.dataset.v;selec.clear();lucro(v);}));
   const liga=(id,campo)=>{const i=$(id);if(!i)return;let tmo;i.addEventListener('input',()=>{clearTimeout(tmo);tmo=setTimeout(()=>{cf[campo]=i.value;lucro(v);const n=$(id);n.focus();n.setSelectionRange(n.value.length,n.value.length);},250);});};
   liga('#f-kw','kw'); liga('#f-neg','neg');
