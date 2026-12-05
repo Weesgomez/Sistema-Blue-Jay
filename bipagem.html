@@ -67,26 +67,39 @@ td input,td select{min-height:36px;padding:4px 8px;font-size:15px;border-width:1
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--mut);margin-right:6px}.dot.on{background:var(--ok)}.dot.off{background:var(--bad)}
 .drop{margin-top:10px;border:2px dashed var(--line);border-radius:4px;padding:18px;text-align:center;color:var(--mut);font-weight:600}
 .login{max-width:420px;margin:8vh auto}
-#cam{position:fixed;inset:0;background:#000;z-index:50;display:flex;flex-direction:column}
-#camBox{flex:1;position:relative;overflow:hidden}
+/* ---------- câmera (estilo leitor de coleta · cores Ayres Print: dourado e prata) ---------- */
+#cam{--ouro:#c9a227;--ouro2:#f3d77a;--ouro3:#8a6a12;--prata:#e9eaee;--prata2:#c3c6cc;--prata3:#8d9199;position:fixed;inset:0;background:#0d0d0f;z-index:50;display:flex;flex-direction:column;font-family:Archivo,system-ui,sans-serif}
+#camHead{display:flex;align-items:center;gap:10px;padding:10px 12px;background:linear-gradient(180deg,#1b1b1f,#0d0d0f);border-bottom:2px solid var(--ouro);color:#fff}
+#camHead b{font:800 20px/1 Archivo;letter-spacing:.3px;background:linear-gradient(90deg,var(--ouro2),var(--ouro),var(--ouro2));-webkit-background-clip:text;background-clip:text;color:transparent}
+#camHead button{min-height:40px;padding:6px 12px;background:transparent;border:2px solid var(--prata3);color:var(--prata);border-radius:10px;font-size:15px}
+#camHead #camLuz{margin-left:auto;border-color:var(--ouro);color:var(--ouro2)}
+#camBox{flex:0 0 38vh;position:relative;overflow:hidden;background:#000}
 #camReader{position:absolute;inset:0}
 #camReader video{width:100%!important;height:100%!important;object-fit:cover}
-#camMira{position:absolute;left:8%;right:8%;top:30%;height:28%;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.35);pointer-events:none}
-#camRes{background:var(--card);color:var(--ink);padding:14px 16px;min-height:96px}
-#camRes .big{font:800 26px/1.1 "Archivo Narrow",Archivo;overflow-wrap:anywhere}
-#camRes.ok{background:var(--ok);color:#fff}#camRes.dup{background:var(--bad);color:#fff}#camRes.warn{background:var(--warn);color:#fff}
-#camRes .k{color:inherit;opacity:.85}
-#camTopo{position:absolute;left:0;right:0;top:0;padding:10px 12px;background:linear-gradient(rgba(0,0,0,.82),rgba(0,0,0,.55) 80%,transparent);color:#fff;pointer-events:none;z-index:3}
-#camTopo .cnt{display:flex;align-items:baseline;gap:8px}
-#camTopo .num{font:800 52px/1 "Archivo Narrow",Archivo;transition:transform .15s}
-#camTopo .num.pulo{transform:scale(1.25);color:#7CFC9A}
-#camTopo .lbl{font-size:15px;opacity:.9}
-#camTopo .ult{font:700 17px/1.25 Archivo,sans-serif;margin-top:4px;overflow-wrap:anywhere}
-#camTopo ol{margin:4px 0 0;padding:0;list-style:none;font-size:13px;opacity:.85;max-height:66px;overflow:hidden}
-#camTopo ol li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#camBar{display:flex;gap:8px;padding:10px;background:#000}
-#camBar button{flex:1;background:#fff;color:#111;border-color:#fff}
-#camBar button.ghost{background:transparent;color:#fff}
+#camMira{position:absolute;left:7%;right:7%;top:22%;height:46%;border:2px solid rgba(243,215,122,.9);border-radius:12px;box-shadow:0 0 0 9999px rgba(0,0,0,.38);pointer-events:none}
+#camMira::after{content:"";position:absolute;left:4%;right:4%;height:3px;top:10%;background:linear-gradient(90deg,transparent,var(--ouro2),var(--ouro),var(--ouro2),transparent);box-shadow:0 0 12px var(--ouro);animation:camLinha 1.8s ease-in-out infinite alternate}
+@keyframes camLinha{from{top:8%}to{top:88%}}
+#camRes{position:relative;margin:-26px 12px 0;z-index:2;background:rgba(30,30,34,.94);color:#fff;border:1px solid var(--prata3);border-radius:14px;padding:10px 14px;min-height:62px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+#camRes .big{font:800 22px/1.15 "Archivo Narrow",Archivo;overflow-wrap:anywhere}
+#camRes .k{color:inherit;opacity:.85;font-size:14px}
+#camRes.ok{background:linear-gradient(135deg,#1f7a46,#0f5a32);border-color:#5fd39a}
+#camRes.dup{background:linear-gradient(135deg,#b3151c,#7d0d12);border-color:#ff8a8f}
+#camRes.warn{background:linear-gradient(135deg,var(--ouro3),#5e470b);border-color:var(--ouro2)}
+#camRes button{background:var(--prata);color:#111;border-color:var(--prata)}
+#camLista{flex:1;overflow-y:auto;background:linear-gradient(180deg,var(--prata),#d9dbe0);color:#15161a;margin-top:10px;border-radius:18px 18px 0 0;padding:12px 14px 6px}
+#camLista .ct{display:flex;align-items:baseline;gap:8px;padding:2px 2px 8px;border-bottom:1px solid var(--prata2)}
+#camLista .ct .lbl{font:700 17px/1 Archivo;color:#3b3d44}
+#camLista .ct .num{font:800 34px/1 "Archivo Narrow",Archivo;color:var(--ouro3);transition:transform .15s}
+#camLista .ct .num.pulo{transform:scale(1.3)}
+#camLista ol{list-style:none;margin:0;padding:0}
+#camLista li{display:flex;gap:12px;align-items:center;padding:10px 2px;border-bottom:1px solid var(--prata2)}
+#camLista li .ic{flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 30% 30%,var(--ouro2),var(--ouro) 60%,var(--ouro3));color:#fff;font-size:17px}
+#camLista li.dup .ic{background:radial-gradient(circle at 30% 30%,#ff9da1,#c4161c)}
+#camLista li .cod{font:800 18px/1.15 "Archivo Narrow",Archivo;overflow-wrap:anywhere}
+#camLista li .sub{font-size:13px;color:#5b5e66}
+#camLista .vazio{padding:18px 4px;color:#5b5e66}
+#camBar{padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:#d9dbe0}
+#camBar button{width:100%;min-height:54px;border:none;border-radius:12px;font:800 19px/1 Archivo;color:#1a1405;background:linear-gradient(180deg,var(--ouro2),var(--ouro) 55%,var(--ouro3));box-shadow:0 4px 14px rgba(138,106,18,.45)}
 .camBtn{width:100%;margin-top:10px;min-height:56px;font-size:18px}
 [hidden]{display:none!important}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:2px solid var(--soft)}.stack td{display:flow-root;border:0;padding:3px 10px;padding-inline-start:8em}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mut);font-weight:600}.stack td:empty{display:none}}
@@ -308,9 +321,11 @@ th{background:var(--soft)}
 </section>
 <div id="boot" class="hint">Carregando…</div>
 <div id="cam" hidden>
-  <div id="camBox"><div id="camReader"></div><div id="camMira"></div><div id="camTopo" aria-live="polite"></div></div>
+  <div id="camHead"><button id="camVoltar" type="button" aria-label="Voltar">←</button><b>Bipagem</b><button id="camLuz" type="button" hidden>🔦 Luz</button></div>
+  <div id="camBox"><div id="camReader"></div><div id="camMira"></div></div>
   <div id="camRes" aria-live="polite"><div class="k">Aponte para o QR ou o código de barras da etiqueta</div><div class="big">Câmera ligada</div></div>
-  <div id="camBar"><button id="camLuz" class="ghost" type="button" hidden>Lanterna</button><button id="camFechar" type="button">Fechar câmera</button></div>
+  <div id="camLista" aria-live="polite"></div>
+  <div id="camBar"><button id="camFechar" type="button">Terminar a leitura</button></div>
 </div>
 </div>
 
@@ -813,11 +828,11 @@ async function lerFoto(s){
 let camSess=[];
 function camDesc(s){return (s.pedido?'Pedido '+s.pedido:'Rastreio '+s.codigo)+(s.vendedor?' · '+s.vendedor:'')}
 function camRender(flash,msg){
-  const t=$('#camTopo');if(!t)return;
-  const n=camSess.length,u=camSess[0];
-  t.innerHTML='<div class="cnt"><span class="num'+(flash?' pulo':'')+'">'+n+'</span><span class="lbl">'+(n===1?'pacote bipado':'pacotes bipados')+' agora</span></div>'
-   +'<div class="ult">'+(msg?esc(msg):u?esc(camDesc(u))+(u.pedido?'<div style="font-weight:400;font-size:13px;opacity:.85">Rastreio '+esc(u.codigo)+'</div>':''):'Aguardando primeira etiqueta…')+'</div>'
-   +(camSess.length>1?'<ol>'+camSess.slice(1,5).map(x=>'<li>'+esc(hora(x.saiu_em))+' · '+esc(camDesc(x))+'</li>').join('')+'</ol>':'');
+  const t=$('#camLista');if(!t)return;
+  const n=camSess.length;
+  t.innerHTML='<div class="ct"><span class="lbl">Bipados agora:</span><span class="num'+(flash?' pulo':'')+'">'+n+'</span></div>'
+   +(n?'<ol>'+camSess.map(x=>'<li class="'+(x._dup?'dup':'')+'"><span class="ic">'+(x._dup?'!':'📦')+'</span><div><div class="cod">'+esc(x.codigo)+'</div><div class="sub">'+esc(dataHora(x._em||x.saiu_em))+(x.vendedor?' · '+esc(x.vendedor):' · <b>sem vendedor</b>')+(x._dup?' · <b style="color:#c4161c">já bipado antes</b>':'')+'</div></div></li>').join('')+'</ol>'
+      :'<div class="vazio">Nenhum pacote bipado ainda. Aponte a câmera para a etiqueta.</div>');
   if(flash)setTimeout(()=>{const e=t.querySelector('.num');e&&e.classList.remove('pulo')},250);
 }
 function camAdd(s){
@@ -826,7 +841,11 @@ function camAdd(s){
   if(i>=0){camSess.splice(i,1);camSess.unshift(s);camRender(false)}
   else{camSess.unshift(s);camRender(true)}
 }
-function camDup(s){if(!$('#cam').hidden)camRender(false,'Já bipado antes: '+(s?camDesc(s):''))}
+function camDup(s){
+  if($('#cam').hidden||!s)return;
+  const i=camSess.findIndex(x=>x.id===s.id);if(i>=0)camSess.splice(i,1);
+  camSess.unshift(Object.assign({},s,{_dup:true,_em:new Date().toISOString()}));camRender(false);
+}
 
 /* ---------- câmera ---------- */
 let leitor=null,ultCod='',ultT=0,ocupado=false;
@@ -857,14 +876,15 @@ async function lido(txt){
 }
 async function fecharCam(){
   try{if(leitor){if(leitor.isScanning)await leitor.stop();leitor.clear()}}catch(e){}
-  leitor=null;luz=false;$('#camLuz').textContent='Lanterna';
+  leitor=null;luz=false;$('#camLuz').textContent='🔦 Luz';
   $('#cam').hidden=true;document.body.style.overflow='';
   camSess=[];camRender(false);
 }
 let luz=false;
-$('#camLuz').addEventListener('click',async()=>{try{luz=!luz;await leitor.applyVideoConstraints({advanced:[{torch:luz}]});$('#camLuz').textContent=luz?'Apagar lanterna':'Lanterna'}catch(e){$('#camLuz').hidden=true}});
+$('#camLuz').addEventListener('click',async()=>{try{luz=!luz;await leitor.applyVideoConstraints({advanced:[{torch:luz}]});$('#camLuz').textContent=luz?'🔦 Apagar':'🔦 Luz'}catch(e){$('#camLuz').hidden=true}});
 $('#camAbrir').addEventListener('click',abrirCam);
 $('#camFechar').addEventListener('click',fecharCam);
+$('#camVoltar').addEventListener('click',fecharCam);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&!$('#cam').hidden)fecharCam()});
 
 setInterval(()=>{if(me&&abaAtual==='pcs'&&document.visibilityState==='visible'&&!document.activeElement.matches('#pTbl input'))carregarPcs()},10000);
