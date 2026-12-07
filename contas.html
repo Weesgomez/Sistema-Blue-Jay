@@ -31,6 +31,7 @@ button,input,select{font:inherit;color:inherit}
 .seg{display:flex;flex-wrap:wrap;background:var(--p);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
 .seg button{border:0;background:none;padding:7px 12px;border-radius:7px;color:var(--soft);cursor:pointer;font-size:14px;min-height:36px}
 .seg button.on{background:var(--p3);color:var(--ink);box-shadow:inset 0 -2px 0 var(--ac)}
+.seg[hidden]{display:none}
 .seg button:disabled{opacity:.45;cursor:not-allowed}
 .btn{border:1px solid var(--line2);background:var(--p);border-radius:10px;padding:8px 14px;cursor:pointer;min-height:40px}
 .btn:hover{border-color:var(--ac)}
@@ -56,6 +57,7 @@ button,input,select{font:inherit;color:inherit}
         <button data-mp="ml">Mercado Livre</button>
         <button data-mp="shopee">Shopee</button>
       </div>
+      <div class="seg" id="conta" hidden></div>
       <button class="btn" id="reload" title="Buscar os dados mais recentes">↻ Atualizar</button>
     </div>
   </div>
@@ -272,6 +274,22 @@ function mapaCustos(){
   };
 }
 // lucro de um pedido: o que caiu na conta − custo das peças − imposto − embalagem − entrega Flex
+// imposto de cada conta (CNPJ); sem valor próprio usa o geral
+const impPct=id=>{const c=data.config||{},k='imposto_pct:'+id;return c[k]!=null?+c[k]:(+c.imposto_pct||0);};
+const impOn=id=>{const c=data.config||{},k='imposto_ativo:'+id;return c[k]!=null?+c[k]!==0:c.imposto_ativo!==0;};
+const nomeConta=id=>((dataAll&&dataAll.contas)||[]).find(c=>c.id===id)?.apelido||'';
+function aplicarConta(){
+  if(!dataAll) return;
+  if(conta!=='todas'&&!(dataAll.contas||[]).some(c=>c.id===conta)) conta='todas';
+  const f=a=>conta==='todas'?(a||[]):(a||[]).filter(x=>!x.conta_id||x.conta_id===conta);
+  data={...dataAll};
+  ['pedidos','a_enviar_antigos','a_liberar','mensagens','reclamacoes','devolucoes','vendas_dev','anuncios'].forEach(k=>data[k]=f(dataAll[k]));
+  if(conta!=='todas') data.contas=(dataAll.contas||[]).filter(c=>c.id===conta);
+  const box=$('#conta'), cs=dataAll.contas||[];
+  box.hidden=cs.length<2;
+  box.innerHTML=[['todas','Todas as contas'],...cs.map(c=>[c.id,c.apelido||c.id])].map(([k,t])=>`<button data-ct="${esc(k)}" class="${conta===k?'on':''}">${esc(t)}</button>`).join('');
+  box.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{conta=b.dataset.ct;lim=100;aplicarConta();desenhar();}));
+}
 function contaPedido(p,custoDe){
   const cfg=data.config||{}, tot=+p.total||0;
   // Flex: o frete da entrega (pago pelo cliente ou bancado pelo ML) entra para você
@@ -281,11 +299,11 @@ function contaPedido(p,custoDe){
   // mostrados na venda com o que o ML lançou de fato no Faturamento; se cobrou a mais, aparece como divergência.
   const cf=conferir(p), receb=esperado, recebido=cf?esperado-cf.excesso:null;
   let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i,p.data_pedido); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
-  const imp=cfg.imposto_ativo===0?0:tot*(+cfg.imposto_pct||0)/100, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
+  const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261207163000';
-let sb=null, data=null, per='30', mp='todos', tab='geral', busca='', lim=100;
+const VERSAO='20261207193000';
+let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 
 // segue o tema claro/escuro do Blue Jay
@@ -312,7 +330,7 @@ async function carregar(){
     const j=await r.json();
     if(!r.ok){out.innerHTML=`<div class="msg err">${esc(j.erro||'Erro ao carregar')}</div>`;return;}
     j.pedidos=agrupar(j.pedidos); j.a_enviar_antigos=agrupar(j.a_enviar_antigos); j.a_liberar=agrupar(j.a_liberar);
-    data=j; data._de=de; data._ate=ate; lim=100; desenhar();
+    j.config=j.config||{}; dataAll=j; dataAll._de=de; dataAll._ate=ate; lim=100; aplicarConta(); desenhar();
   }catch(e){ out.innerHTML='<div class="msg err">Sem conexão com o servidor. Tente “Atualizar”.</div>'; }
 }
 
@@ -640,7 +658,10 @@ function lucro(v,devs){
   const regras=(data.custos||[]).filter(c=>c.sku.includes('*')||/^titulo:/i.test(c.sku));
   const val=x=>x==null||x===''?'':String(x).replace('.',',');
   const todosSel=lista.length>0&&lista.every(o=>selec.has(o.chave));
-  const chaveImp=`<label class="sw" title="Ligue ou desligue o imposto no cálculo do lucro"><input type="checkbox" id="imp-on" ${cfg.imposto_ativo===0?'':'checked'}> Descontar imposto (${val(cfg.imposto_pct||0)}%)</label>`;
+  const ctsImp=conta==='todas'?(dataAll.contas||[]):(dataAll.contas||[]).filter(c=>c.id===conta);
+  const impLig=ctsImp.some(c=>impOn(c.id));
+  const impTxt=ctsImp.length===1?val(impPct(ctsImp[0].id))+'%':ctsImp.map(c=>`${c.apelido} ${impOn(c.id)?val(impPct(c.id))+'%':'desligado'}`).join(' · ');
+  const chaveImp=`<label class="sw" title="Ligue ou desligue o imposto no cálculo do lucro${conta==='todas'?' (vale para todas as contas)':''}"><input type="checkbox" id="imp-on" ${impLig?'checked':''}> Descontar imposto (${esc(impTxt)})</label>`;
   const nav=`<div style="display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:14px"><div class="seg" id="lsub" style="display:inline-flex">${[['pedidos','Lucro por pedido'],['produtos',`Custo dos produtos ${semC.length?`<span class="badge">${int(semC.length)}</span>`:''}`],['margem','Margem de contribuição'],['resumo','Resumo e impostos']].map(([k,t])=>`<button data-l="${k}" class="${subLuc===k?'on':''}">${t}</button>`).join('')}</div>${chaveImp}</div>`;
   const secResumo=`  <div class="grid2">
   <div class="panel"><h2>Lucro do período<small>vendas pagas</small></h2>
@@ -650,16 +671,16 @@ function lucro(v,devs){
       ${S('fFlex')?`<div><span>+ Frete recebido nas entregas Flex</span><span class="num">${brl(S('fFlex'))}</span></div>`:''}
       <div class="tot"><span>= Repasse (cai na conta)</span><span class="num">${brl(S('receb'))}</span></div>
       <div class="neg"><span>− Custo dos produtos</span><span class="num">${brl(S('cp'))}</span></div>
-      <div class="neg"><span>− Imposto ${cfg.imposto_ativo===0?'(desligado)':'('+val(cfg.imposto_pct||0)+'% sobre a venda)'}</span><span class="num">${brl(S('imp'))}</span></div>
+      <div class="neg"><span>− Imposto ${impLig?'('+esc(impTxt)+' sobre a venda)':'(desligado)'}</span><span class="num">${brl(S('imp'))}</span></div>
       <div class="neg"><span>− Embalagem</span><span class="num">${brl(S('emb'))}</span></div>
       <div class="neg"><span>− Entregas Flex</span><span class="num">${brl(S('flex'))}</span></div>
       <div class="fin ${luc<0?'ruim':''}"><span>= Lucro final</span><span class="num">${brl(luc)}</span></div>
     </div>
     <p class="sync" style="margin-top:8px">Margem: <b>${fat?(luc/fat*100).toFixed(1):0}%</b>${cs.some(x=>x.c.falta)?` · <span style="color:var(--warn)">${int(cs.filter(x=>x.c.falta).length)} vendas com produto sem custo — o lucro está maior do que o real até você preencher</span>`:''}</p>
   </div>
-  <div class="panel"><h2>Imposto e custos fixos por pedido</h2>
+  <div class="panel"><h2>Imposto e custos fixos por pedido<small>imposto separado por conta (CNPJ) · embalagem e Flex valem para todas</small></h2>
     <div class="form">
-      <div><label for="c-imp">Imposto (% sobre a venda)</label><input class="in" id="c-imp" inputmode="decimal" value="${esc(val(cfg.imposto_pct))}" placeholder="ex.: 6"></div>
+      ${(dataAll.contas||[]).map(c=>`<div><label>Imposto ${esc(c.apelido||'')} (% sobre a venda)</label><input class="in c-impc" data-id="${esc(c.id)}" inputmode="decimal" value="${esc(val(impPct(c.id)))}" placeholder="ex.: 6"></div>`).join('')}
       <div><label for="c-emb">Embalagem por pedido (R$)</label><input class="in" id="c-emb" inputmode="decimal" value="${esc(val(cfg.custo_embalagem))}" placeholder="ex.: 1,50"></div>
       <div><label for="c-flex">Custo por entrega Flex (R$)</label><input class="in" id="c-flex" inputmode="decimal" value="${esc(val(cfg.custo_flex))}" placeholder="ex.: 8"></div>
     </div>
@@ -721,7 +742,7 @@ function lucro(v,devs){
       <div class="k ${FS('lucro')<0?'neg':'pos'}"><span>Lucro</span><b class="num">${brl(FS('lucro'))}</b><small>margem ${FS('tot')?(FS('lucro')/FS('tot')*100).toFixed(1):0}%${csF.some(x=>x.c.dev)?` · já desconta ${brl(-csF.filter(x=>x.c.dev).reduce((a,x)=>a+x.c.lucro,0))} de ${int(csF.filter(x=>x.c.dev).length)} devoluções`:''}</small></div>
     </div>
     <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th>Envio</th><th class="r">Venda</th><th class="r">Recebido</th><th class="r">Custo</th><th class="r">Imposto</th><th class="r">Embal./Flex</th><th class="r">Lucro</th><th class="r">MC %</th></tr></thead><tbody>
-    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}${(p.itens||[]).length>1?` <span class="pill">+${(p.itens||[]).length-1} itens</span>`:''}<small>${esc(i0.sku||'sem SKU')} · Venda ${numVenda(p)}</small></td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${c.dev?`<span class="pill bad" title="Venda devolvida/reembolsada: o valor da venda não entra; só a perda">Devolvida</span>${c.d?`<br><small class="sync">${esc(faseDev(c.d).t)}</small>`:''}`:brl(c.tot)}</td><td data-l="Recebido" class="r num" title="${esc(textoCob(p)||('Tarifa −'+brl(p.taxa_venda)+' · Frete −'+brl(p.frete)))}">${brl(c.receb)}${c.dev?(c.temCob?(c.mlNet?'<br><small class="sync">ML não estornou</small>':'<br><small class="sync">ML estornou tudo</small>'):'<br><small class="sync">aguardando Faturamento</small>'):c.estimado?'<br><small class="sync">estimado</small>':c.dif<-0.1?`<br><small style="color:var(--bad)">Faturamento cobrou ${brl(-c.dif)} a mais</small>`:''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?'style="color:var(--warn)" title="Inclui entrega Flex"':''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td><td data-l="MC %" class="r num">${c.falta||c.dev?'—':mcPill(c.tot?c.lucro/c.tot*100:0)}</td></tr>`;}).join('')}
+    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}${(p.itens||[]).length>1?` <span class="pill">+${(p.itens||[]).length-1} itens</span>`:''}<small>${esc(i0.sku||'sem SKU')} · Venda ${numVenda(p)}${conta==='todas'&&(dataAll.contas||[]).length>1&&p.conta_id?' · '+esc(nomeConta(p.conta_id)):''}</small></td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${c.dev?`<span class="pill bad" title="Venda devolvida/reembolsada: o valor da venda não entra; só a perda">Devolvida</span>${c.d?`<br><small class="sync">${esc(faseDev(c.d).t)}</small>`:''}`:brl(c.tot)}</td><td data-l="Recebido" class="r num" title="${esc(textoCob(p)||('Tarifa −'+brl(p.taxa_venda)+' · Frete −'+brl(p.frete)))}">${brl(c.receb)}${c.dev?(c.temCob?(c.mlNet?'<br><small class="sync">ML não estornou</small>':'<br><small class="sync">ML estornou tudo</small>'):'<br><small class="sync">aguardando Faturamento</small>'):c.estimado?'<br><small class="sync">estimado</small>':c.dif<-0.1?`<br><small style="color:var(--bad)">Faturamento cobrou ${brl(-c.dif)} a mais</small>`:''}</td><td data-l="Custo" class="r num">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?'style="color:var(--warn)" title="Inclui entrega Flex"':''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num"><b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b></td><td data-l="MC %" class="r num">${c.falta||c.dev?'—':mcPill(c.tot?c.lucro/c.tot*100:0)}</td></tr>`;}).join('')}
     ${csF.length?'':'<tr><td class="full empty" colspan="10">Nenhuma venda com esse filtro.</td></tr>'}</tbody></table></div>${csF.length>lucLim?`<button class="btn more" id="mais">Mostrar mais (${int(csF.length-lucLim)})</button>`:''}<p class="sync" style="margin-top:8px">* frete ainda não informado pelo ML.</p></div>`;
   // margem de contribuição: (repasse − custo − imposto − embalagem − Flex) ÷ valor da venda, por produto
   const mcKw=semAcento(mcf.kw).split(/\s+/).filter(Boolean);
@@ -767,8 +788,8 @@ function lucro(v,devs){
   out.querySelectorAll('.fxb').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();const f=b.dataset.fx;if(f==='sem'){subLuc='produtos';lucro(v);return;}mcf.fx=(mcf.fx===f||!f)?'':f;lucro(v);}));
   on('#mc-mais','click',()=>{mcLim+=100;lucro(v);});
 
-  on('#imp-on','change',async e=>{const liga=e.target.checked;data.config={...(data.config||{}),imposto_ativo:liga?1:0};lucro(v);desenharBadges();
-    try{await post({acao:'salvar_config',config:{imposto_ativo:liga?1:0}});}catch(_){ }});
+  on('#imp-on','change',async e=>{const liga=e.target.checked, novo={};ctsImp.forEach(c=>novo['imposto_ativo:'+c.id]=liga?1:0);Object.assign(dataAll.config,novo);data.config=dataAll.config;lucro(v);desenharBadges();
+    try{await post({acao:'salvar_config',config:novo});}catch(_){ }});
   out.querySelectorAll('#lsub button').forEach(b=>b.addEventListener('click',()=>{subLuc=b.dataset.l;lucro(v);}));
   const post=async(body)=>{const {data:{session}}=await sb.auth.getSession();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify(body)});const j=await r.json();if(!r.ok) throw new Error(j.erro||'Erro');return j;};
   const guardar=(lista,rem)=>{const mapa=new Map((data.custos||[]).map(c=>[c.sku,c])), agora=new Date().toISOString(), toc=[...lista.map(c=>c.sku),...(rem||[])];
@@ -809,7 +830,7 @@ function lucro(v,devs){
   // clicar no anúncio leva direto ao campo de custo
   out.querySelectorAll('tr td.prod').forEach(td=>{const i=td.closest('tr').querySelector('.ed-in');if(i){td.style.cursor='pointer';td.title='Clique para editar o custo';td.addEventListener('click',()=>{i.focus();i.select();});}});
   out.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',async()=>{try{await post({acao:'salvar_custos',corrigir_passado:corrigirPassado,custos:[],remover:[b.dataset.rm]});guardar([],[b.dataset.rm]);refaz('Regra removida');}catch(e){$('#m-cst').textContent=e.message;}}));
-  on('#s-cfg','click',async()=>{const b=$('#s-cfg');b.disabled=true;try{await post({acao:'salvar_config',config:{imposto_pct:$('#c-imp').value,custo_embalagem:$('#c-emb').value,custo_flex:$('#c-flex').value}});data.config={imposto_pct:num($('#c-imp').value)||0,custo_embalagem:num($('#c-emb').value)||0,custo_flex:num($('#c-flex').value)||0};lucro(v);$('#m-cfg').textContent='Salvo ✔';}catch(e){$('#m-cfg').textContent=e.message;b.disabled=false;}});
+  on('#s-cfg','click',async()=>{const b=$('#s-cfg');b.disabled=true;const novo={custo_embalagem:$('#c-emb').value,custo_flex:$('#c-flex').value};out.querySelectorAll('.c-impc').forEach(i=>novo['imposto_pct:'+i.dataset.id]=i.value);try{await post({acao:'salvar_config',config:novo});Object.keys(novo).forEach(k=>dataAll.config[k]=num(novo[k])||0);data.config=dataAll.config;lucro(v);$('#m-cfg').textContent='Salvo ✔';}catch(e){$('#m-cfg').textContent=e.message;b.disabled=false;}});
   const mm=$('#mais'); if(mm) mm.addEventListener('click',()=>{lucLim+=100;lucro(v);});
   const ligaP=(id,campo)=>{const i=$(id);if(!i)return;let tmo;i.addEventListener('input',()=>{clearTimeout(tmo);tmo=setTimeout(()=>{pf[campo]=i.value;lucLim=30;lucro(v);const n=$(id);n.focus();n.setSelectionRange(n.value.length,n.value.length);},250);});};
   ligaP('#p-kw','kw'); ligaP('#p-neg','neg');
@@ -864,9 +885,9 @@ document.addEventListener('click',async e=>{const b=e.target.closest('.cp');if(!
   try{await navigator.clipboard.writeText(t);}catch(_){const x=document.createElement('textarea');x.value=t;document.body.appendChild(x);x.select();try{document.execCommand('copy');}catch(__){}x.remove();}
   b.textContent='✓ copiado';b.classList.add('ok');setTimeout(()=>{b.textContent='⧉';b.classList.remove('ok');},1400);},true);
 // ---- guarda aba, período e filtros para voltar no mesmo lugar depois de atualizar
-function salvarEstado(){try{sessionStorage.setItem('contas_estado',JSON.stringify({per,mp,tab,subLuc,cf,pf,mcf,cvis,busca,y:scrollY}));}catch(_){}}
+function salvarEstado(){try{sessionStorage.setItem('contas_estado',JSON.stringify({conta,per,mp,tab,subLuc,cf,pf,mcf,cvis,busca,y:scrollY}));}catch(_){}}
 (function restaurar(){let e=null;try{e=JSON.parse(sessionStorage.getItem('contas_estado')||'null');}catch(_){}
-  if(!e)return; per=e.per||per; mp=e.mp||mp; tab=e.tab||tab; subLuc=e.subLuc||subLuc; cvis=e.cvis||cvis; busca=e.busca||'';
+  if(!e)return; conta=e.conta||conta; per=e.per||per; mp=e.mp||mp; tab=e.tab||tab; subLuc=e.subLuc||subLuc; cvis=e.cvis||cvis; busca=e.busca||'';
   Object.assign(cf,e.cf||{}); Object.assign(pf,e.pf||{}); Object.assign(mcf,e.mcf||{});
   // a pesquisa não fica gravada: só aba, período e filtros
   [cf,pf,mcf].forEach(o=>{if(o&&'kw' in o)o.kw='';if(o&&'neg' in o)o.neg='';}); busca='';
