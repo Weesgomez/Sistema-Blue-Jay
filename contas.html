@@ -302,7 +302,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261207201000';
+const VERSAO='20261207202000';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 
@@ -485,7 +485,7 @@ function desenhar0(soBadges){
   const atr=pend.filter(p=>prazoInfo(p).k==='atrasado').length;
   $('#b-ent').textContent=atr?atr+' atrasado'+(atr>1?'s':''):pend.length; $('#b-ent').className='badge'+(atr?'':' z');
   const nc=peds.filter(p=>p.status==='cancelled').length; $('#b-can').textContent=nc;
-  const cdf=mapaCustos(); const sem=new Set(((data.anuncios||[]).length?(data.anuncios||[]).map(a=>({item_id:a.item_id,titulo:a.titulo,sku:(a.skus||'').split(' ')[0]})):(data.skus_todos||[])).filter(o=>cdf(o)==null).map(o=>o.item_id||o.sku));
+  const cdf=mapaCustos(); const sem=new Set(((data.anuncios||[]).length?(data.anuncios||[]).filter(a=>a.status==='active').map(a=>({item_id:a.item_id,titulo:a.titulo,sku:(a.skus||'').split(' ')[0]})):(data.skus_todos||[])).filter(o=>cdf(o)==null).map(o=>o.item_id||o.sku));
   $('#b-luc').textContent=sem.size?sem.size+' sem custo':'ok'; $('#b-luc').className='badge'+(sem.size?'':' z');
   $('#b-at').textContent=at; $('#b-at').className='badge'+(at?'':' z');
   const dvAnd=(data.devolucoes||[]).map(faseDev).filter(f=>['aguardando','caminho','chegou'].includes(f.k)).length;
