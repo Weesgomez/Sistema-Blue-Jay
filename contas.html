@@ -302,7 +302,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261207193000';
+const VERSAO='20261207194000';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 
@@ -795,8 +795,8 @@ function lucro(v,devs){
   const guardar=(lista,rem)=>{const mapa=new Map((data.custos||[]).map(c=>[c.sku,c])), agora=new Date().toISOString(), toc=[...lista.map(c=>c.sku),...(rem||[])];
     if(corrigirPassado) data.custos_hist=(data.custos_hist||[]).filter(h=>!toc.includes(h.sku));
     else toc.forEach(k=>{const old=mapa.get(k), nv=lista.find(c=>c.sku===k);const nvv=nv?+String(nv.custo).replace(',','.'):undefined;
-      if(!old||+old.custo!==nvv)(data.custos_hist=data.custos_hist||[]).push({sku:k,custo:old?+old.custo:null,ate:agora});});
-    corrigirPassado=false;lista.forEach(c=>mapa.set(c.sku,{sku:c.sku,custo:+String(c.custo).replace(',','.')}));(rem||[]).forEach(s=>mapa.delete(s));data.custos=[...mapa.values()];};
+      if(old&&+old.custo!==nvv)(data.custos_hist=data.custos_hist||[]).push({sku:k,custo:old?+old.custo:null,ate:agora});});
+    corrigirPassado=false;lista.forEach(c=>mapa.set(c.sku,{sku:c.sku,custo:+String(c.custo).replace(',','.')}));(rem||[]).forEach(s=>mapa.delete(s));data.custos=[...mapa.values()];if(dataAll){dataAll.custos=data.custos;dataAll.custos_hist=data.custos_hist;}};
   on('#corr-p','change',e=>{corrigirPassado=e.target.checked;});
   const refaz=(msg)=>{lucro(v);desenharBadges();if(msg){const m=$('#m-cst');if(m)m.textContent=msg;}};
   const num=t=>{const x=Number(String(t||'').trim().replace(/\./g,'').replace(',','.'));return isFinite(x)&&x>=0&&String(t).trim()!==''?x:null;};
