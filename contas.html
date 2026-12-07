@@ -54,7 +54,7 @@ button,input,select{font:inherit;color:inherit}
       <div class="seg" id="mp">
         <button data-mp="todos" class="on">Todos</button>
         <button data-mp="ml">Mercado Livre</button>
-        <button data-mp="shopee" disabled title="Aguardando aprovação da Shopee">Shopee (em breve)</button>
+        <button data-mp="shopee">Shopee</button>
       </div>
       <button class="btn" id="reload" title="Buscar os dados mais recentes">↻ Atualizar</button>
     </div>
@@ -94,6 +94,7 @@ button,input,select{font:inherit;color:inherit}
 .k.pos b{color:var(--ok)}.k.neg b{color:var(--bad)}
 .grid2{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px}
 @media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.inp{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:transparent;color:inherit;font:inherit}
 .panel{background:var(--p);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
 .panel h2{font-size:16px;margin:0 0 12px}
 .panel h2 small{color:var(--mute);font-weight:400;font-size:13px;margin-left:6px}
@@ -282,7 +283,7 @@ function contaPedido(p,custoDe){
   const imp=cfg.imposto_ativo===0?0:tot*(+cfg.imposto_pct||0)/100, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261204012928';
+const VERSAO='20261207140000';
 let sb=null, data=null, per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 
@@ -428,7 +429,7 @@ function devolucoes(){
     <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Aberta em</th><th>Produto</th><th>Onde está</th><th>Rastreio</th><th class="r">Venda</th><th>Sua conferência</th></tr></thead><tbody>
     ${sel.map(({d,p,f})=>{const i0=(p.itens||[])[0]||{};const vid=p.venda_id||d.pedido_id;return `<tr>
       <td data-l="Aberta em" class="num">${dt(d.aberta_em)}<br><small class="sync">${d.origem==='nao_entregue'?'Não entregue':'Reclamação'}</small></td>
-      <td class="full prod">${qx(p)}${esc(i0.titulo||'—')}<small>${esc(i0.sku||'')} · Venda #${esc(vid)}${cpBtn(vid)} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(vid)}/detalhe" target="_blank" rel="noopener">ver no ML ↗</a><br>${esc(MOTIVO_DEV(d.motivo))}${d.dinheiro?` · dinheiro: ${esc({retained:'retido',refunded:'devolvido ao comprador',available:'liberado para você'}[d.dinheiro]||d.dinheiro)}`:''}</small></td>
+      <td class="full prod">${qx(p)}${esc(i0.titulo||'—')}<small>${esc(i0.sku||'')} · Venda #${esc(vid)}${cpBtn(vid)} · <a href="${urlVenda(vid)}" target="_blank" rel="noopener">${ehShopee(vid)?'ver na Shopee':'ver no ML'} ↗</a><br>${esc(MOTIVO_DEV(d.motivo))}${d.dinheiro?` · dinheiro: ${esc({retained:'retido',refunded:'devolvido ao comprador',available:'liberado para você'}[d.dinheiro]||d.dinheiro)}`:''}</small></td>
       <td data-l="Onde está"><span class="pill ${f.c}">${esc(f.t)}</span>${d.envio_status?`<br><small class="sync">${esc(ENV_DEV[d.envio_status]||d.envio_status)}${ultimo(d)?' · '+esc(ultimo(d)):''}</small>`:''}${d.chegou_em?`<br><small class="sync">chegou em ${dt(d.chegou_em)}</small>`:d.previsao?`<br><small class="sync">previsão ${dt(d.previsao)}</small>`:''}</td>
       <td data-l="Rastreio">${d.rastreio?`<span class="num">${esc(d.rastreio)}</span>${cpBtn(d.rastreio)}`:'<span class="sync">—</span>'}</td>
       <td data-l="Venda" class="r num">${p.total!=null?brl(p.total):'—'}${tarifaHtml(d,p)}</td>
@@ -449,9 +450,12 @@ function devolucoes(){
 const qx=p=>{const q=(p.itens||[]).reduce((a,i)=>a+(+i.qtd||0),0);return q>1?`<span class="qx" title="${q} unidades nesta venda">${q}x</span>`:'';};
 const cpBtn=id=>`<button type="button" class="cp" data-cp="${esc(id)}" title="Copiar número" aria-label="Copiar número ${esc(id)}">⧉</button>`;
 const numVenda=p=>`#${esc(p.venda_id||p.pedido_id)}${cpBtn(p.venda_id||p.pedido_id)}${p.pedidos&&p.pedidos.length>1?` · pacote com ${p.pedidos.length} pedidos`:''}`;
+const ehShopee=id=>/[A-Za-z]/.test(String(id||''));
+function urlVenda(id){return ehShopee(id)?'https://seller.shopee.com.br/portal/sale/order?search='+encodeURIComponent(id):'https://www.mercadolivre.com.br/vendas/'+encodeURIComponent(id)+'/detalhe';}
 function filtrar(a){ return mp==='todos'?a:a.filter(x=>x.marketplace===mp); }
 
-function desenhar(soBadges){
+function desenhar(soBadges){desenhar0(soBadges);if(!soBadges)painelShopee();}
+function desenhar0(soBadges){
   if(!data) return;
   const peds=filtrar(data.pedidos).filter(p=>!(p.status==='cancelled'&&classeCanc(p)==='interno')), validos=peds.filter(p=>p.status!=='cancelled');
   const contas=(data.contas||[]).map(c=>c.apelido).filter(Boolean).join(', ');
@@ -513,7 +517,7 @@ function geral(peds,v){
 function linhaPedido(p,comPrazo){
   const it=p.itens||[], q=it.reduce((a,i)=>a+(+i.qtd||0),0), i0=it[0]||{};
   return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td>
-  <td class="full prod">${qx(p)}${esc(i0.titulo||'—')}${it.length>1?` <span class="pill">+${it.length-1}</span>`:''}<small>${esc(i0.sku||'sem SKU')}${i0.variacao?' · '+esc(i0.variacao):''} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.pedido_id)}/detalhe" target="_blank" rel="noopener">Venda #${esc(p.pedido_id)}</a>${cpBtn(p.pedido_id)}${p.pedidos&&p.pedidos.length>1?' · pacote com '+p.pedidos.length+' pedidos':''}</small></td>
+  <td class="full prod">${qx(p)}${esc(i0.titulo||'—')}${it.length>1?` <span class="pill">+${it.length-1}</span>`:''}<small>${esc(i0.sku||'sem SKU')}${i0.variacao?' · '+esc(i0.variacao):''} · <a href="${urlVenda(p.pedido_id)}" target="_blank" rel="noopener">Venda #${esc(p.pedido_id)}</a>${cpBtn(p.pedido_id)}${p.pedidos&&p.pedidos.length>1?' · pacote com '+p.pedidos.length+' pedidos':''}</small></td>
   <td data-l="Qtd" class="r num">${int(q)}</td><td data-l="Total" class="r num">${brl(p.total)}</td><td data-l="Tarifa" class="r num">${brl(p.taxa_venda)}</td>
   <td data-l="Frete" class="r num">${p.frete==null?'—':brl(p.frete)}</td><td data-l="Repasse" class="r num"><b>${brl(p.liquido)}</b>${p.frete==null&&p.envio_tipo!=='self_service'?'*':''}</td>
   <td data-l="Envio">${esc(tipoNome(p.envio_tipo))}<br>${comPrazo?(()=>{const z=prazoInfo(p);return `<span class="pill ${z.cls}">${esc(z.txt)}</span>`})():(()=>{const r=rotuloEnvio(p);return `<span class="pill ${r[1]}">${esc(r[0])}</span>`})()}</td><td data-l="Status">${pill(PED,p.status)}</td></tr>`;
@@ -570,7 +574,7 @@ function repasse(v){
       <div class="k ${tRec-tEsp<-0.1?'neg':'pos'}"><span>Diferença</span><b class="num">${brl(tRec-tEsp)}</b><small>${int(divs.length)} vendas com cobrança a mais</small></div>
       <div class="k"><span>Ainda sem conferência</span><b class="num">${int(v.length-conf.length)}</b><small>buscando no Faturamento do ML</small></div>
     </div>
-    ${divs.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Venda</th><th class="r">ML mostra</th><th class="r">Após Faturamento</th><th class="r">Diferença</th><th>O que veio a mais</th></tr></thead><tbody>${divs.slice(0,lim).map(({p,c})=>{const ex=cobExtras(p);const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}<small>Venda ${numVenda(p)} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.venda_id||p.pedido_id)}/detalhe" target="_blank" rel="noopener">ver no ML ↗</a></small></td><td data-l="ML mostra" class="r num">${brl(c.esperado)}</td><td data-l="Recebido" class="r num">${brl(c.recebido)}</td><td data-l="Diferença" class="r num" style="color:var(--bad)"><b>${brl(c.dif)}</b></td><td data-l="Cobranças">${ex.length?ex.map(x=>`<div style="font-size:13px">${esc(x.desc||x.sub)} <b class="num">${brl(x.valor)}</b></div>`).join(''):'—'}</td></tr>`;}).join('')}</tbody></table></div>`:'<div class="empty">Nenhuma diferença encontrada nas vendas conferidas. 👍</div>'}
+    ${divs.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Venda</th><th class="r">ML mostra</th><th class="r">Após Faturamento</th><th class="r">Diferença</th><th>O que veio a mais</th></tr></thead><tbody>${divs.slice(0,lim).map(({p,c})=>{const ex=cobExtras(p);const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}<small>Venda ${numVenda(p)} · <a href="${urlVenda(p.venda_id||p.pedido_id)}" target="_blank" rel="noopener">${ehShopee(p.pedido_id)?'ver na Shopee':'ver no ML'} ↗</a></small></td><td data-l="ML mostra" class="r num">${brl(c.esperado)}</td><td data-l="Recebido" class="r num">${brl(c.recebido)}</td><td data-l="Diferença" class="r num" style="color:var(--bad)"><b>${brl(c.dif)}</b></td><td data-l="Cobranças">${ex.length?ex.map(x=>`<div style="font-size:13px">${esc(x.desc||x.sub)} <b class="num">${brl(x.valor)}</b></div>`).join(''):'—'}</td></tr>`;}).join('')}</tbody></table></div>`:'<div class="empty">Nenhuma diferença encontrada nas vendas conferidas. 👍</div>'}
     <p class="sync" style="margin-top:10px">"ML mostra" é o Total do detalhe da venda. A conferência soma a tarifa e o frete que o ML lançou no Faturamento para a venda; se for mais do que o detalhe mostra, a diferença aparece aqui para você contestar.</p>
   </div>
   <div class="kpis">
@@ -589,7 +593,7 @@ function repasse(v){
   </div>
   <div class="panel"><h2>Detalhamento por venda<small>período selecionado</small></h2>
   <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th class="r">Venda</th><th class="r">Descontos ML</th><th class="r">Repasse</th><th>Libera em</th><th>Situação</th></tr></thead><tbody>
-  ${det.slice(0,lim).map(p=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.pedido_id)}/detalhe" target="_blank" rel="noopener">#${esc(p.pedido_id)}</a>${cpBtn(p.pedido_id)}</small></td><td data-l="Venda" class="r num">${brl(p.total)}</td><td data-l="Descontos" class="r num">− ${brl((+p.total||0)-(p.repasse!=null?+p.repasse:(+p.liquido||0)))}</td><td data-l="Repasse" class="r num"><b>${brl(p.repasse!=null?p.repasse:p.liquido)}</b>${p.repasse==null?'<br><small class="sync">estimado</small>':''}</td><td data-l="Libera em" class="num">${p.repasse_data?dt(p.repasse_data):'—'}</td><td data-l="Situação">${p.repasse_liberado?'<span class="pill ok">Liberado</span>':'<span class="pill warn">A liberar</span>'}</td></tr>`;}).join('')||'<tr><td class="full empty" colspan="7">Ainda sem repasses neste período.</td></tr>'}
+  ${det.slice(0,lim).map(p=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · <a href="${urlVenda(p.pedido_id)}" target="_blank" rel="noopener">#${esc(p.pedido_id)}</a>${cpBtn(p.pedido_id)}</small></td><td data-l="Venda" class="r num">${brl(p.total)}</td><td data-l="Descontos" class="r num">− ${brl((+p.total||0)-(p.repasse!=null?+p.repasse:(+p.liquido||0)))}</td><td data-l="Repasse" class="r num"><b>${brl(p.repasse!=null?p.repasse:p.liquido)}</b>${p.repasse==null?'<br><small class="sync">estimado</small>':''}</td><td data-l="Libera em" class="num">${p.repasse_data?dt(p.repasse_data):'—'}</td><td data-l="Situação">${p.repasse_liberado?'<span class="pill ok">Liberado</span>':'<span class="pill warn">A liberar</span>'}</td></tr>`;}).join('')||'<tr><td class="full empty" colspan="7">Ainda sem repasses neste período.</td></tr>'}
   </tbody></table></div>${det.length>lim?`<button class="btn more" id="mais">Mostrar mais (${int(det.length-lim)})</button>`:''}${semInfo.length?`<p class="sync" style="margin-top:10px">${int(semInfo.length)} vendas do período ainda sem informação de repasse.</p>`:''}</div>`;
   out.querySelectorAll('.dia').forEach(e=>e.addEventListener('click',()=>{const d=+e.dataset.d;diaSel=diaSel===d?null:d;repasse(v);}));
   const m=$('#mais'); if(m) m.addEventListener('click',()=>{lim+=200;repasse(v);});
@@ -814,7 +818,7 @@ function cancelamentos(peds){
   out.innerHTML=`<div class="cards" style="grid-template-columns:repeat(3,minmax(0,1fr))">${G.map(g=>`<button class="c" data-cv="${g[0]}" style="text-align:left;cursor:pointer;${cvis===g[0]?'border-color:var(--ac);box-shadow:inset 0 -3px 0 var(--ac)':''}"><h3><span class="pill ${g[3]}">${esc(g[1])}</span></h3><div class="big num">${int(by[g[0]].length)}</div><ul><li><span>Valor dos pedidos</span><b class="num">${brl(soma(by[g[0]]))}</b></li><li><span>${esc(g[2])}</span></li></ul></button>`).join('')}</div>
   <div class="panel"><h2>${esc(G.find(g=>g[0]===cvis)[1])}<small>${int(l.length)} pedidos</small></h2>
   ${l.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Cancelado em</th><th>Produto</th><th class="r">Valor</th><th>Envio</th><th>Motivo</th>${cvis!=='antes'?'<th>Postado em</th><th>Pacote</th>':''}</tr></thead><tbody>${l.map(p=>{const i0=(p.itens||[])[0]||{};const sp=situacaoPacote(p);const h=p.envio_hist||{};
-    return `<tr><td data-l="Cancelado" class="num">${dt(p.cancelado_em)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · pedido em ${dt(p.data_pedido)} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(p.pedido_id)}/detalhe" target="_blank" rel="noopener">#${esc(p.pedido_id)}</a>${cpBtn(p.pedido_id)}</small></td>
+    return `<tr><td data-l="Cancelado" class="num">${dt(p.cancelado_em)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · pedido em ${dt(p.data_pedido)} · <a href="${urlVenda(p.pedido_id)}" target="_blank" rel="noopener">#${esc(p.pedido_id)}</a>${cpBtn(p.pedido_id)}</small></td>
     <td data-l="Valor" class="r num">${brl(p.total)}</td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Motivo">${esc(CANC_MOT[p.cancel_codigo]||p.cancel_codigo||'—')}<br><small style="color:var(--mute)">por ${esc(CANC_POR[p.cancel_por]||p.cancel_por||'—')}</small></td>
     ${cvis!=='antes'?`<td data-l="Postado" class="num">${dt(p.envio_postado_em||h.date_shipped)}</td><td data-l="Pacote"><span class="pill ${sp[1]}">${esc(sp[0])}</span></td>`:''}</tr>`;}).join('')}</tbody></table></div>`:'<div class="empty">Nenhum pedido aqui no período.</div>'}
   <p class="sync" style="margin-top:12px">Ajustes internos do Mercado Livre (divisão de pacote) não contam como cancelamento. Pedidos cancelados mais antigos vão sendo conferidos a cada atualização.</p></div>`;
@@ -834,11 +838,11 @@ function atend(){
   const RT={returns:'Devolução',mediations:'Mediação',fulfillment:'Full',cancel_purchase:'Cancelamento'};
   out.innerHTML=`
   <div class="panel"><h2>Reclamações abertas<small>${int(rec.length)}</small></h2>
-  ${rec.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Aberta em</th><th>Tipo</th><th>Situação</th><th>Pedido</th><th>Prazo</th></tr></thead><tbody>${rec.map(r=>`<tr><td data-l="Aberta" class="num">${dt(r.data_abertura)}</td><td data-l="Tipo"><span class="pill ${r.tipo==='mediations'?'bad':'warn'}">${esc(RT[r.tipo]||r.tipo)}</span></td><td data-l="Situação">${esc(/dispute/.test(r.status)?(r.prazo?'Mediação — responda ao ML':'Em mediação com o ML'):(r.prazo?'Aguardando você':(r.tipo==='returns'?'Aguardando o comprador devolver':'Aguardando você')))}</td><td data-l="Pedido"><a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(r.pedido_id)}/detalhe" target="_blank" rel="noopener">#${esc(r.pedido_id)}</a>${cpBtn(r.pedido_id)}</td><td data-l="Prazo" class="num">${prazoRec(r)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Nenhuma reclamação aberta. 👍</div>'}</div>
+  ${rec.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Aberta em</th><th>Tipo</th><th>Situação</th><th>Pedido</th><th>Prazo</th></tr></thead><tbody>${rec.map(r=>`<tr><td data-l="Aberta" class="num">${dt(r.data_abertura)}</td><td data-l="Tipo"><span class="pill ${r.tipo==='mediations'?'bad':'warn'}">${esc(RT[r.tipo]||r.tipo)}</span></td><td data-l="Situação">${esc(/dispute/.test(r.status)?(r.prazo?'Mediação — responda ao ML':'Em mediação com o ML'):(r.prazo?'Aguardando você':(r.tipo==='returns'?'Aguardando o comprador devolver':'Aguardando você')))}</td><td data-l="Pedido"><a href="${urlVenda(r.pedido_id)}" target="_blank" rel="noopener">#${esc(r.pedido_id)}</a>${cpBtn(r.pedido_id)}</td><td data-l="Prazo" class="num">${prazoRec(r)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Nenhuma reclamação aberta. 👍</div>'}</div>
   <div class="panel"><h2>Perguntas sem resposta<small>${int(perg.length)}</small></h2>
   ${perg.length?perg.map(q=>`<div class="conv pend"><header><span>${dt(q.data_msg)} · anúncio ${esc(q.item_id)}</span><a href="https://www.mercadolivre.com.br/perguntas/vendedor" target="_blank" rel="noopener" style="color:var(--ac2)">Responder no ML ↗</a></header><div class="bub cli">${esc(q.texto)}</div></div>`).join(''):'<div class="empty">Nenhuma pergunta esperando resposta. 👍</div>'}</div>
   <div class="panel"><h2>Conversas pós-venda<small>últimos 15 dias · em vermelho as que esperam resposta</small></h2>
-  ${cv.length?cv.map(c=>`<div class="conv ${c.pend?'pend':''}"><header><span>${c.pend?'<span class="pill bad">Esperando você</span> ':'<span class="pill ok">Respondida</span> '}Pedido #${esc(c.id)}${cpBtn(c.id)} · ${dt(c.ult)}</span><a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(c.id)}/detalhe" target="_blank" rel="noopener" style="color:var(--ac2)">Abrir no ML ↗</a></header>${c.msgs.slice(-6).map(x=>`<div class="bub ${x.de==='comprador'?'cli':'ven'}">${esc(x.texto)}<small>${x.de==='comprador'?'Comprador':'Você'} · ${dt(x.data_msg)}</small></div>`).join('')}</div>`).join(''):'<div class="empty">Nenhuma conversa nos últimos 15 dias.</div>'}
+  ${cv.length?cv.map(c=>`<div class="conv ${c.pend?'pend':''}"><header><span>${c.pend?'<span class="pill bad">Esperando você</span> ':'<span class="pill ok">Respondida</span> '}Pedido #${esc(c.id)}${cpBtn(c.id)} · ${dt(c.ult)}</span><a href="${urlVenda(c.id)}" target="_blank" rel="noopener" style="color:var(--ac2)">${ehShopee(c.id)?'Abrir na Shopee':'Abrir no ML'} ↗</a></header>${c.msgs.slice(-6).map(x=>`<div class="bub ${x.de==='comprador'?'cli':'ven'}">${esc(x.texto)}<small>${x.de==='comprador'?'Comprador':'Você'} · ${dt(x.data_msg)}</small></div>`).join('')}</div>`).join(''):'<div class="empty">Nenhuma conversa nos últimos 15 dias.</div>'}
   <p class="sync">Aparecem aqui as conversas que estavam não lidas quando o sistema buscou. Para responder, use “Abrir no ML”.</p></div>`;
 }
 
@@ -872,6 +876,30 @@ setInterval(()=>{ if(!document.hidden) checarVersao(); }, 2*60*1000);
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden) checarVersao(); });
 setInterval(()=>{ if(!document.hidden && tab!=='pedidos') carregar(); }, 5*60*1000);
 carregar().then(()=>{ if(window._voltarY){ scrollTo(0,window._voltarY); window._voltarY=0; } });
+}
+
+// ---- Shopee: conectar a loja (aparece até a loja estar ligada) ----
+const SHOPEE_FN='https://hanrfddtnqsveyxzqblx.supabase.co/functions/v1/shopee';
+function painelShopee(){
+  if(!data||mp==='ml') return;
+  if((data.contas||[]).some(c=>c.marketplace==='shopee')) return;
+  const box=document.createElement('div'); box.className='panel'; box.style.marginBottom='14px';
+  box.innerHTML=`<h2>Ligar a Shopee</h2>
+  <p class="sync" style="font-size:14px;line-height:1.6">1) Cole o <b>Partner ID</b> e a <b>Partner Key</b> do app "Sistema Blue Jay" (Shopee Open Platform → App List) e o código de segurança que o Claude te passou.<br>2) Depois clique em <b>Conectar loja Shopee</b> e autorize com o login da loja.</p>
+  <div style="display:grid;gap:8px;max-width:520px">
+    <input id="spPid" placeholder="Partner ID" inputmode="numeric" class="inp">
+    <input id="spKey" placeholder="Partner Key" type="password" autocomplete="off" class="inp">
+    <input id="spPin" placeholder="Código de segurança" autocomplete="off" class="inp">
+    <label style="font-size:14px"><input type="radio" name="spAmb" value="teste" checked> Teste (sandbox)</label>
+    <label style="font-size:14px"><input type="radio" name="spAmb" value="producao"> Produção (loja de verdade)</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="spSalvar">Salvar chave</button>
+    <a class="btn" href="${SHOPEE_FN}?acao=conectar" target="_blank" rel="noopener">Conectar loja Shopee ↗</a></div>
+    <div id="spMsg" class="sync"></div></div>`;
+  out.prepend(box);
+  box.querySelector('#spSalvar').onclick=async()=>{const m=box.querySelector('#spMsg');m.textContent='Salvando…';
+    try{const r=await fetch(SHOPEE_FN,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'setup',partner_id:box.querySelector('#spPid').value,partner_key:box.querySelector('#spKey').value,pin:box.querySelector('#spPin').value,ambiente:(box.querySelector('[name=spAmb]:checked')||{}).value})});
+      const j=await r.json(); m.textContent=j.ok?'Chave salva ✔ Agora clique em "Conectar loja Shopee".':(j.erro||'Erro');}
+    catch(e){m.textContent='Sem conexão. Tente de novo.';}};
 }
 </script>
 </body>
