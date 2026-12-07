@@ -283,7 +283,7 @@ function contaPedido(p,custoDe){
   const imp=cfg.imposto_ativo===0?0:tot*(+cfg.imposto_pct||0)/100, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261207140000';
+const VERSAO='20261207141500';
 let sb=null, data=null, per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 
@@ -876,8 +876,6 @@ setInterval(()=>{ if(!document.hidden) checarVersao(); }, 2*60*1000);
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden) checarVersao(); });
 setInterval(()=>{ if(!document.hidden && tab!=='pedidos') carregar(); }, 5*60*1000);
 carregar().then(()=>{ if(window._voltarY){ scrollTo(0,window._voltarY); window._voltarY=0; } });
-}
-
 // ---- Shopee: conectar a loja (aparece até a loja estar ligada) ----
 const SHOPEE_FN='https://hanrfddtnqsveyxzqblx.supabase.co/functions/v1/shopee';
 function painelShopee(){
@@ -900,6 +898,8 @@ function painelShopee(){
     try{const r=await fetch(SHOPEE_FN,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'setup',partner_id:box.querySelector('#spPid').value,partner_key:box.querySelector('#spKey').value,pin:box.querySelector('#spPin').value,ambiente:(box.querySelector('[name=spAmb]:checked')||{}).value})});
       const j=await r.json(); m.textContent=j.ok?'Chave salva ✔ Agora clique em "Conectar loja Shopee".':(j.erro||'Erro');}
     catch(e){m.textContent='Sem conexão. Tente de novo.';}};
+}
+
 }
 </script>
 </body>
