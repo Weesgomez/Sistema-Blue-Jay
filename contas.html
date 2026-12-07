@@ -182,6 +182,7 @@ button.c{font:inherit;color:inherit;width:100%}
 .dia:hover{background:var(--p2)}
 .dia b{font-size:15px}
 .note{font-size:13px;color:var(--soft);background:var(--p2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}
+.fxb{border:0;color:#fff;font-weight:700;font-size:13px;cursor:pointer;padding:0}.pill.fxb{color:var(--soft);font-weight:600;padding:4px 10px;background:var(--p2)}
 .clk-c{cursor:pointer;transition:transform .12s ease,border-color .12s ease,box-shadow .12s ease,background .12s ease}.clk-c:hover{transform:translateY(-2px);border-color:var(--ac2);box-shadow:0 8px 20px rgba(0,0,0,.28)}.clk-c.sel{border-color:var(--ac2);box-shadow:inset 0 0 0 2px var(--ac2),0 6px 16px rgba(0,0,0,.22)}.clk-c.sel .sync{color:var(--ac2);font-weight:600}.clk-c:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -283,7 +284,7 @@ function contaPedido(p,custoDe){
   const imp=cfg.imposto_ativo===0?0:tot*(+cfg.imposto_pct||0)/100, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261207141500';
+const VERSAO='20261207163000';
 let sb=null, data=null, per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 
@@ -599,7 +600,7 @@ function repasse(v){
   const m=$('#mais'); if(m) m.addEventListener('click',()=>{lim+=200;repasse(v);});
 }
 
-let corrigirPassado=false, subLuc='pedidos', lucLim=30, mcf={kw:'',ord:'fat',tam:true}, mcLim=100,
+let corrigirPassado=false, subLuc='pedidos', lucLim=30, mcf={kw:'',ord:'fat',tam:true,fx:''}, mcLim=100,
   mcPill=(x,grande)=>`<span style="color:${x<10?'var(--bad)':x<20?'var(--warn)':'var(--ok)'};font-weight:${grande?700:600}">${x.toLocaleString('pt-BR',{maximumFractionDigits:1,minimumFractionDigits:1})}%</span>`, cf={kw:'',neg:'',vis:'sem',st:'ativos'}, pf={kw:'',neg:'',so:'todos'}, selec=new Set();
 // chave de custo de um produto: SKU, ou o próprio anúncio quando não há SKU
 const chaveProd=o=>o.sku?o.sku:(o.item_id?'mlb:'+o.item_id:'');
@@ -725,7 +726,8 @@ function lucro(v,devs){
   // margem de contribuição: (repasse − custo − imposto − embalagem − Flex) ÷ valor da venda, por produto
   const mcKw=semAcento(mcf.kw).split(/\s+/).filter(Boolean);
   const grupos=new Map(); let semCustoMC=0;
-  cs.forEach(({p,c})=>{ if(c.falta){semCustoMC++;return;} const i0=(p.itens||[])[0]||{};
+  const semCustoProd=new Set();
+  cs.forEach(({p,c})=>{ if(c.falta){semCustoMC++;const j0=(p.itens||[])[0]||{};semCustoProd.add(String(j0.sku||j0.titulo||'?').toLowerCase().replace(/^(pp|p|m|g|gg|xg|xgg|exg|eg|g\d|\d{1,2})-/,''));return;} const i0=(p.itens||[])[0]||{};
     const sku=String(i0.sku||'').toLowerCase(), k=mcf.tam?(sku.replace(/^(pp|p|m|g|gg|xg|xgg|exg|eg|g\d|\d{1,2})-/,'')||i0.titulo||'?'):(sku||i0.titulo||'?');
     const t=semAcento((i0.titulo||'')+' '+sku); if(mcKw.length&&!mcKw.every(w=>temPalavra(t,w)))return;
     const g=grupos.get(k)||{k,titulo:i0.titulo||'—',skus:new Set(),vendas:0,pecas:0,fat:0,rec:0,cp:0,imp:0,ef:0,luc:0};
@@ -733,6 +735,12 @@ function lucro(v,devs){
   const gl=[...grupos.values()].map(g=>({...g,mc:g.fat?g.luc/g.fat*100:0}));
   gl.sort(mcf.ord==='mc'?(a,b)=>a.mc-b.mc:mcf.ord==='lucro'?(a,b)=>b.luc-a.luc:(a,b)=>b.fat-a.fat);
   const T=f=>gl.reduce((s2,g)=>s2+g[f],0), mcGeral=T('fat')?T('luc')/T('fat')*100:0;
+  const FX=[['neg','Prejuízo','var(--bad)',g=>g.mc<0],['b10','Até 10%','var(--warn)',g=>g.mc>=0&&g.mc<10],['b20','10% a 20%','#84cc16',g=>g.mc>=10&&g.mc<20],['a20','20% ou mais','var(--ok)',g=>g.mc>=20]];
+  const fxN=FX.map(f=>gl.filter(f[3]).length), nSem=semCustoProd.size, fxTot=fxN.reduce((a2,b2)=>a2+b2,0)+nSem;
+  const fxSel=FX.find(f=>f[0]===mcf.fx);
+  const glV=fxSel?gl.filter(fxSel[3]):gl;
+  const barraMC=fxTot?`<div style="margin-bottom:14px"><div style="display:flex;height:30px;border-radius:9px;overflow:hidden;background:var(--p3)">${FX.map((f,i)=>fxN[i]?`<button class="fxb" data-fx="${f[0]}" title="${f[1]}: ${fxN[i]} produtos" style="flex:${fxN[i]} 1 0;background:${f[2]};opacity:${mcf.fx&&mcf.fx!==f[0]?.35:1}">${fxN[i]/fxTot>.05?int(fxN[i]):''}</button>`:'').join('')}${nSem?`<button class="fxb" data-fx="sem" title="Sem custo: ${nSem} produtos" style="flex:${nSem} 1 0;background:var(--mute);opacity:${mcf.fx?.35:1}">${nSem/fxTot>.05?int(nSem):''}</button>`:''}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center">${FX.map((f,i)=>`<button class="pill fxb" data-fx="${f[0]}" style="cursor:pointer;border:1px solid ${mcf.fx===f[0]?f[2]:'var(--line)'}"><i style="display:inline-block;width:8px;height:8px;border-radius:99px;background:${f[2]};margin-right:6px"></i>${f[1]} <b>${int(fxN[i])}</b></button>`).join('')}<button class="pill fxb" data-fx="sem" style="cursor:pointer;border:1px solid var(--line)"><i style="display:inline-block;width:8px;height:8px;border-radius:99px;background:var(--mute);margin-right:6px"></i>Sem custo <b>${int(nSem)}</b></button><span class="sync">${int(fxTot)} produtos vendidos no período${fxSel?` · mostrando só "${fxSel[1]}" · <a href="#" class="fxb" data-fx="" style="color:var(--ac2)">ver todos</a>`:' · clique numa faixa para filtrar'}</span></div></div>`:'';
   const fx=[gl.filter(g=>g.mc<10).length,gl.filter(g=>g.mc>=10&&g.mc<20).length,gl.filter(g=>g.mc>=20).length];
   const secMargem=`<div class="panel"><h2>Margem de contribuição<small>quanto sobra de cada venda depois de taxas, frete, custo, imposto, embalagem e Flex · período selecionado</small></h2>
     <div class="kpis" style="margin-bottom:14px">
@@ -741,13 +749,14 @@ function lucro(v,devs){
       <div class="k"><span>Entre 10% e 20%</span><b class="num">${int(fx[1])}</b><small>produtos</small></div>
       <div class="k pos"><span>20% ou mais</span><b class="num">${int(fx[2])}</b><small>produtos</small></div>
     </div>
+    ${barraMC}
     <div style="display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-bottom:12px">
       <div style="flex:1;min-width:220px"><label>Pesquisar produto ou SKU</label><input class="in" id="mc-kw" value="${esc(mcf.kw)}" placeholder="ex.: polo, oversized"></div>
       <div><label>Ordenar por</label><div class="seg" id="mc-ord" style="display:inline-flex">${[['fat','Faturamento'],['lucro','Lucro'],['mc','Menor MC %']].map(([k,t])=>`<button data-o="${k}" class="${mcf.ord===k?'on':''}">${t}</button>`).join('')}</div></div>
       <label class="sw"><input type="checkbox" id="mc-tam" ${mcf.tam?'checked':''}> Juntar tamanhos (P, M, G…)</label>
     </div>
     <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Produto</th><th class="r">Vendas</th><th class="r">Peças</th><th class="r">Faturamento</th><th class="r">Recebido</th><th class="r">Custo</th><th class="r">Imposto</th><th class="r">Embal./Flex</th><th class="r">Lucro</th><th class="r">MC %</th></tr></thead><tbody>
-    ${gl.slice(0,mcLim).map(g=>`<tr><td class="full prod">${esc(g.titulo)}<small>${esc([...g.skus].slice(0,4).join(', '))}${g.skus.size>4?' +'+(g.skus.size-4):''}</small></td><td data-l="Vendas" class="r num">${int(g.vendas)}</td><td data-l="Peças" class="r num">${int(g.pecas)}</td><td data-l="Faturamento" class="r num">${brl(g.fat)}</td><td data-l="Recebido" class="r num">${brl(g.rec)}</td><td data-l="Custo" class="r num">${brl(g.cp)}</td><td data-l="Imposto" class="r num">${brl(g.imp)}</td><td data-l="Embal./Flex" class="r num">${brl(g.ef)}</td><td data-l="Lucro" class="r num"><b style="color:${g.luc<0?'var(--bad)':'var(--ok)'}">${brl(g.luc)}</b></td><td data-l="MC %" class="r num">${mcPill(g.mc)}</td></tr>`).join('')||'<tr><td class="full empty" colspan="10">Nenhum produto com esse filtro.</td></tr>'}
+    ${glV.slice(0,mcLim).map(g=>`<tr><td class="full prod">${esc(g.titulo)}<small>${esc([...g.skus].slice(0,4).join(', '))}${g.skus.size>4?' +'+(g.skus.size-4):''}</small></td><td data-l="Vendas" class="r num">${int(g.vendas)}</td><td data-l="Peças" class="r num">${int(g.pecas)}</td><td data-l="Faturamento" class="r num">${brl(g.fat)}</td><td data-l="Recebido" class="r num">${brl(g.rec)}</td><td data-l="Custo" class="r num">${brl(g.cp)}</td><td data-l="Imposto" class="r num">${brl(g.imp)}</td><td data-l="Embal./Flex" class="r num">${brl(g.ef)}</td><td data-l="Lucro" class="r num"><b style="color:${g.luc<0?'var(--bad)':'var(--ok)'}">${brl(g.luc)}</b></td><td data-l="MC %" class="r num">${mcPill(g.mc)}</td></tr>`).join('')||'<tr><td class="full empty" colspan="10">Nenhum produto com esse filtro.</td></tr>'}
     </tbody></table></div>${gl.length>mcLim?`<button class="btn more" id="mc-mais">Mostrar mais (${int(gl.length-mcLim)})</button>`:''}
     <p class="sync" style="margin-top:10px">MC % = lucro ÷ valor da venda. ${semCustoMC?`${int(semCustoMC)} vendas ficaram de fora porque o produto ainda está sem custo.`:''} O imposto entra só se a chave "Descontar imposto" estiver ligada.</p></div>`;
   out.innerHTML=nav+(subLuc==='produtos'?secProdutos:subLuc==='resumo'?secResumo:subLuc==='margem'?secMargem:secPedidos);
@@ -755,6 +764,7 @@ function lucro(v,devs){
   let mcT; on('#mc-kw','input',e=>{mcf.kw=e.target.value;clearTimeout(mcT);mcT=setTimeout(()=>{lucro(v);const i=$('#mc-kw');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},300);});
   out.querySelectorAll('#mc-ord button').forEach(b=>b.addEventListener('click',()=>{mcf.ord=b.dataset.o;lucro(v);}));
   on('#mc-tam','change',e=>{mcf.tam=e.target.checked;lucro(v);});
+  out.querySelectorAll('.fxb').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();const f=b.dataset.fx;if(f==='sem'){subLuc='produtos';lucro(v);return;}mcf.fx=(mcf.fx===f||!f)?'':f;lucro(v);}));
   on('#mc-mais','click',()=>{mcLim+=100;lucro(v);});
 
   on('#imp-on','change',async e=>{const liga=e.target.checked;data.config={...(data.config||{}),imposto_ativo:liga?1:0};lucro(v);desenharBadges();
