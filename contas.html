@@ -269,7 +269,7 @@ function mapaCustos(){
     // prioridade: custo editado no próprio anúncio > custo do SKU > regras
     if(it.item_id&&ex.has('mlb:'+String(it.item_id).toLowerCase())&&(v=eff(ex.get('mlb:'+String(it.item_id).toLowerCase()),q))!=null) return v;
     if(sku&&ex.has(sku.toLowerCase())&&(v=eff(ex.get(sku.toLowerCase()),q))!=null) return v;
-    for(const r of regras){ if(r.t?(r.t.every(alts=>alts.some(w=>tt.includes(w)))&&!r.neg.some(w=>tt.includes(w))):(sku&&r.re.test(sku))){ v=eff(r.k,q); if(v!=null) return v*kitQtd(it); } }
+    for(const r of regras){ if(r.t?(r.t.every(alts=>alts.some(w=>tt.includes(w)))&&!r.neg.some(w=>new RegExp('(^|[^a-z0-9])'+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).test(tt))):(sku&&r.re.test(sku))){ v=eff(r.k,q); if(v!=null) return v*kitQtd(it); } }
     return null;
   };
 }
@@ -302,7 +302,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261207194000';
+const VERSAO='20261207201000';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 
@@ -625,10 +625,11 @@ const chaveProd=o=>o.sku?o.sku:(o.item_id?'mlb:'+o.item_id:'');
 // palavras negativas: separadas por vírgula ou espaço; número solto vale como palavra inteira
 function palavrasNeg(t){return semAcento(t).split(/[\s,;]+/).map(x=>x.trim()).filter(Boolean);}
 // número curto (ex.: 3 em "kit 3") vale como número inteiro, sem casar com 10, 30 ou com códigos
+const iniPalavra=(t,w)=>new RegExp('(^|[^a-z0-9])'+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).test(t);
 const temPalavra=(t,w)=>/^\d{1,3}$/.test(w)?new RegExp('(^|\\D)'+w+'(\\D|$)').test(t):t.includes(w);
 function filtroProd(lista){
   const kw=semAcento(cf.kw).split(/[\s,]+/).filter(Boolean), ng=palavrasNeg(cf.neg);
-  return lista.filter(o=>{const t=semAcento((o.titulo||'')+' '+(o.skus||[o.sku]).join(' ')+' '+(o.item_id||''));return kw.every(w=>temPalavra(t,w))&&!ng.some(w=>temPalavra(t,w));});
+  return lista.filter(o=>{const t=semAcento((o.titulo||'')+' '+(o.skus||[o.sku]).join(' ')+' '+(o.item_id||''));return kw.every(w=>temPalavra(t,w))&&!ng.some(w=>iniPalavra(t,w));});
 }
 function lucro(v,devs){
   if(devs===undefined) devs=lucro._devs||[]; else lucro._devs=devs;
@@ -636,7 +637,7 @@ function lucro(v,devs){
   const S=f=>cs.reduce((s,x)=>s+x.c[f],0), fat=S('tot'), luc=S('lucro');
   const pkw=semAcento(pf.kw).split(/\s+/).filter(Boolean), png=palavrasNeg(pf.neg);
   const csF=cs.filter(({p,c})=>{const t=semAcento((p.itens||[]).map(i=>(i.titulo||'')+' '+(i.sku||'')).join(' ')+' '+(p.ids||p.pedido_id));
-    return pkw.every(w=>temPalavra(t,w))&&!png.some(w=>temPalavra(t,w))&&(pf.so==='todos'||(pf.so==='dev'?c.dev:pf.so==='prej'?c.lucro<0:pf.so==='div'?c.dif<-0.1:c.falta));});
+    return pkw.every(w=>temPalavra(t,w))&&!png.some(w=>iniPalavra(t,w))&&(pf.so==='todos'||(pf.so==='dev'?c.dev:pf.so==='prej'?c.lucro<0:pf.so==='div'?c.dif<-0.1:c.falta));});
   const FS=f=>csF.reduce((s,x)=>s+x.c[f],0);
   const exatos=new Map((data.custos||[]).filter(c=>!c.sku.includes('*')&&!/^titulo:/i.test(c.sku)).map(c=>[c.sku.toLowerCase(),+c.custo]));
   // vendidos no período, por produto
