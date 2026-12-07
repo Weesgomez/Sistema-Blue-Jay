@@ -205,7 +205,7 @@ const PED={paid:['Pago','ok'],cancelled:['Cancelado','bad'],partially_refunded:[
 const pill=(m,k)=>{const x=m[k]||[k||'—',''];return `<span class="pill ${x[1]}">${esc(x[0])}</span>`};
 const tipoNome=t=>TIPO[t]||(t?t:'Sem info');
 
-const POSTADO=new Set(['dropped_off','picked_up','in_hub','in_packing_list','out_for_delivery','in_transit','authorized_by_carrier']);
+const POSTADO=new Set(['in_warehouse','dropped_off','picked_up','in_hub','in_packing_list','out_for_delivery','in_transit','authorized_by_carrier']);
 const CANC_MOT={buyer_cancel_express:'Comprador cancelou',buyer_cancel:'Comprador cancelou',mediations:'Reclamação/mediação',shipment_not_delivered:'Não foi entregue',unknown:'Não informado',fraud:'Suspeita de fraude',seller_cancel:'Você cancelou',pack_splitted:'Divisão de pacote (ML)',expired:'Pagamento expirou'};
 const CANC_POR={buyer:'Comprador',seller:'Você',meli:'Mercado Livre'};
 // em que momento o pedido foi cancelado
@@ -225,7 +225,7 @@ function situacaoPacote(p){
   if(p.envio_status==='not_delivered') return ['Não entregue','bad'];
   return ['—',''];
 }
-const SUB={printed:'Etiqueta impressa',ready_to_print:'Etiqueta a imprimir',buffered:'Em prazo de produção',invoice_pending:'Falta nota fiscal',dropped_off:'Postado na agência',picked_up:'Coletado',in_hub:'No centro do ML',in_packing_list:'Na lista de coleta do ML',ready_for_pickup:'Pronto p/ coleta',waiting_for_withdrawal:'Aguardando retirada'};
+const SUB={printed:'Etiqueta impressa',ready_to_print:'Etiqueta a imprimir',buffered:'Em prazo de produção',invoice_pending:'Falta nota fiscal',dropped_off:'Postado na agência',picked_up:'Coletado',in_hub:'No centro do ML',in_packing_list:'Na lista de coleta do ML',in_warehouse:'No centro do ML',authorized_by_carrier:'Com a transportadora',ready_for_pickup:'Pronto p/ coleta',waiting_for_withdrawal:'Aguardando retirada'};
 const jaPostado=p=>POSTADO.has(p.envio_substatus||'');
 function rotuloEnvio(p){
   if(p.envio_status==='ready_to_ship'||p.envio_status==='handling'||p.envio_status==='pending'){
@@ -303,7 +303,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261207204000';
+const VERSAO='20261207205000';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 
