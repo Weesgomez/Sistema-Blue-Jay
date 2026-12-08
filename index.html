@@ -1764,6 +1764,7 @@ function sincronizarContas(){
         if(r.auto && !r.status_manual) set('motivo', o.motivo);
         // loja e canal vêm do pedido de verdade (corrige o que foi digitado errado)
         set('loja', o.loja); set('canal', o.canal);
+        if(r.auto && o.data && r.data !== o.data){ r.data = o.data; r.mes = o.data.slice(5,7)+'/'+o.data.slice(0,4); mexeu = true; }
         if(r.frete == null && o.frete != null){ r.frete = o.frete; recomputeValorTotal(DATA.indexOf(r)); mexeu = true; }
         if(!r.codigo_rastreio || r.codigo_rastreio === 'N/D') set('codigo_rastreio', o.codigo_rastreio);
         if(!r.status_manual) set('status', o.status);
