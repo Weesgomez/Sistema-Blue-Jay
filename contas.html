@@ -303,7 +303,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261207205000';
+const VERSAO='20261207212000';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 
@@ -863,7 +863,7 @@ function cancelamentos(peds){
 }
 function convs(){
   const m=new Map();
-  filtrar(data.mensagens).filter(x=>x.tipo==='pos_venda').forEach(x=>{const c=m.get(x.pedido_id)||{id:x.pedido_id,mp:x.marketplace,msgs:[]};c.msgs.push(x);m.set(x.pedido_id,c);});
+  filtrar(data.mensagens).filter(x=>x.tipo==='pos_venda').forEach(x=>{const c=m.get(x.pedido_id)||{id:x.pedido_id,mp:x.marketplace,conta_id:x.conta_id,msgs:[]};c.msgs.push(x);m.set(x.pedido_id,c);});
   return [...m.values()].map(c=>{c.msgs.sort((a,b)=>new Date(a.data_msg)-new Date(b.data_msg));const u=c.msgs[c.msgs.length-1];c.pend=u&&u.de==='comprador';c.ult=u?.data_msg;return c;}).sort((a,b)=>(b.pend-a.pend)||new Date(b.ult)-new Date(a.ult));
 }
 function pendAtend(){ return convs().filter(c=>c.pend).length+filtrar(data.mensagens).filter(x=>x.tipo==='pergunta'&&!x.respondida).length+filtrar(data.reclamacoes).length; }
@@ -875,11 +875,11 @@ function atend(){
   const RT={returns:'Devolução',mediations:'Mediação',fulfillment:'Full',cancel_purchase:'Cancelamento'};
   out.innerHTML=`
   <div class="panel"><h2>Reclamações abertas<small>${int(rec.length)}</small></h2>
-  ${rec.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Aberta em</th><th>Tipo</th><th>Situação</th><th>Pedido</th><th>Prazo</th></tr></thead><tbody>${rec.map(r=>`<tr><td data-l="Aberta" class="num">${dt(r.data_abertura)}</td><td data-l="Tipo"><span class="pill ${r.tipo==='mediations'?'bad':'warn'}">${esc(RT[r.tipo]||r.tipo)}</span></td><td data-l="Situação">${esc(/dispute/.test(r.status)?(r.prazo?'Mediação — responda ao ML':'Em mediação com o ML'):(r.prazo?'Aguardando você':(r.tipo==='returns'?'Aguardando o comprador devolver':'Aguardando você')))}</td><td data-l="Pedido"><a href="${urlVenda(r.pedido_id)}" target="_blank" rel="noopener">#${esc(r.pedido_id)}</a>${cpBtn(r.pedido_id)}</td><td data-l="Prazo" class="num">${prazoRec(r)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Nenhuma reclamação aberta. 👍</div>'}</div>
+  ${rec.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Aberta em</th><th>Tipo</th><th>Situação</th><th>Pedido</th><th>Prazo</th></tr></thead><tbody>${rec.map(r=>`<tr><td data-l="Aberta" class="num">${dt(r.data_abertura)}</td><td data-l="Tipo"><span class="pill ${r.tipo==='mediations'?'bad':'warn'}">${esc(RT[r.tipo]||r.tipo)}</span></td><td data-l="Situação">${esc(/dispute/.test(r.status)?(r.prazo?'Mediação — responda ao ML':'Em mediação com o ML'):(r.prazo?'Aguardando você':(r.tipo==='returns'?'Aguardando o comprador devolver':'Aguardando você')))}</td><td data-l="Pedido"><a href="${urlVenda(r.pedido_id)}" target="_blank" rel="noopener">#${esc(r.pedido_id)}</a>${cpBtn(r.pedido_id)}${lojaTag(r)}</td><td data-l="Prazo" class="num">${prazoRec(r)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Nenhuma reclamação aberta. 👍</div>'}</div>
   <div class="panel"><h2>Perguntas sem resposta<small>${int(perg.length)}</small></h2>
-  ${perg.length?perg.map(q=>`<div class="conv pend"><header><span>${dt(q.data_msg)} · anúncio ${esc(q.item_id)}</span><a href="https://www.mercadolivre.com.br/perguntas/vendedor" target="_blank" rel="noopener" style="color:var(--ac2)">Responder no ML ↗</a></header><div class="bub cli">${esc(q.texto)}</div></div>`).join(''):'<div class="empty">Nenhuma pergunta esperando resposta. 👍</div>'}</div>
+  ${perg.length?perg.map(q=>`<div class="conv pend"><header><span>${dt(q.data_msg)} · anúncio ${esc(q.item_id)}${lojaTag(q)}</span><a href="https://www.mercadolivre.com.br/perguntas/vendedor" target="_blank" rel="noopener" style="color:var(--ac2)">Responder no ML ↗</a></header><div class="bub cli">${esc(q.texto)}</div></div>`).join(''):'<div class="empty">Nenhuma pergunta esperando resposta. 👍</div>'}</div>
   <div class="panel"><h2>Conversas pós-venda<small>últimos 15 dias · em vermelho as que esperam resposta</small></h2>
-  ${cv.length?cv.map(c=>`<div class="conv ${c.pend?'pend':''}"><header><span>${c.pend?'<span class="pill bad">Esperando você</span> ':'<span class="pill ok">Respondida</span> '}Pedido #${esc(c.id)}${cpBtn(c.id)} · ${dt(c.ult)}</span><a href="${urlVenda(c.id)}" target="_blank" rel="noopener" style="color:var(--ac2)">${ehShopee(c.id)?'Abrir na Shopee':'Abrir no ML'} ↗</a></header>${c.msgs.slice(-6).map(x=>`<div class="bub ${x.de==='comprador'?'cli':'ven'}">${esc(x.texto)}<small>${x.de==='comprador'?'Comprador':'Você'} · ${dt(x.data_msg)}</small></div>`).join('')}</div>`).join(''):'<div class="empty">Nenhuma conversa nos últimos 15 dias.</div>'}
+  ${cv.length?cv.map(c=>`<div class="conv ${c.pend?'pend':''}"><header><span>${c.pend?'<span class="pill bad">Esperando você</span> ':'<span class="pill ok">Respondida</span> '}Pedido #${esc(c.id)}${cpBtn(c.id)}${lojaTag(c)} · ${dt(c.ult)}</span><a href="${urlVenda(c.id)}" target="_blank" rel="noopener" style="color:var(--ac2)">${ehShopee(c.id)?'Abrir na Shopee':'Abrir no ML'} ↗</a></header>${c.msgs.slice(-6).map(x=>`<div class="bub ${x.de==='comprador'?'cli':'ven'}">${esc(x.texto)}<small>${x.de==='comprador'?'Comprador':'Você'} · ${dt(x.data_msg)}</small></div>`).join('')}</div>`).join(''):'<div class="empty">Nenhuma conversa nos últimos 15 dias.</div>'}
   <p class="sync">Aparecem aqui as conversas que estavam não lidas quando o sistema buscou. Para responder, use “Abrir no ML”.</p></div>`;
 }
 
