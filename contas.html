@@ -208,7 +208,23 @@ const tipoNome=t=>TIPO[t]||(t?t:'Sem info');
 
 const POSTADO=new Set(['in_warehouse','dropped_off','picked_up','in_hub','in_packing_list','out_for_delivery','in_transit','authorized_by_carrier']);
 const CANC_MOT={buyer_cancel_express:'Comprador cancelou',buyer_cancel:'Comprador cancelou',mediations:'Reclamação/mediação',shipment_not_delivered:'Não foi entregue',unknown:'Não informado',fraud:'Suspeita de fraude',seller_cancel:'Você cancelou',pack_splitted:'Divisão de pacote (ML)',expired:'Pagamento expirou'};
-const CANC_POR={buyer:'Comprador',seller:'Você',meli:'Mercado Livre'};
+Object.assign(CANC_MOT,{'Unpaid Order':'Pagamento não feito','Others':'Outro motivo','Others / change of mind':'Desistiu da compra',"Don't Want to Buy Anymore":'Desistiu da compra','Failed Delivery':'Entrega não realizada','Need to Modify Order':'Quer mudar o pedido','Need to Change Delivery Address':'Quer mudar o endereço','Need to input / Change Voucher Code':'Quer usar outro cupom','Seller did not Ship':'Você não enviou no prazo','Modify existing order (colour, size, address, voucher, etc.)':'Quer mudar o pedido (cor, tamanho, endereço…)','Payment Procedure too Troublesome':'Pagamento complicado','Seller is not responsive to my inquiries':'Você não respondeu','Found Cheaper Elsewhere':'Achou mais barato','Lost parcel':'Pacote extraviado','Logistics request canceled':'Transportadora cancelou'});
+const CANC_POR={buyer:'Comprador',seller:'Você',meli:'Marketplace'};
+// ----- rastreio da Shopee (Entrega Direta, Shopee Express…) -----
+const ehSp=p=>p&&p.marketplace==='shopee';
+const RS={transito:['A caminho','ac'],falha:['Tentativa de entrega falhou','bad'],cancCaminho:['Cancelado no caminho · pacote ainda não voltou','bad'],voltando:['Voltando para você','warn'],voltou:['Shopee diz que voltou · confira se chegou','warn'],recebido:['Pacote recebido de volta','ok'],entregue:['Entregue ao comprador','ok'],perdido:['Extraviado','bad'],semInfo:['Aguardando rastreio','']};
+function rastSp(p){
+  const h=p.envio_hist||{}, canc=p.status==='cancelled';
+  if(h.recebido_em) return 'recebido';
+  if(h.logistics_status==='LOGISTICS_LOST') return 'perdido';
+  if(h.date_returned) return 'voltou';
+  if(canc) return h.date_voltando?'voltando':'cancCaminho';
+  if(h.date_voltando||p.envio_substatus==='TO_RETURN'&&!h.date_delivered) return 'voltando';
+  if(h.date_delivered||p.envio_substatus==='COMPLETED'||p.envio_substatus==='TO_CONFIRM_RECEIVE'&&h.logistics_status==='LOGISTICS_DELIVERY_DONE') return 'entregue';
+  if(h.tentativas||h.logistics_status==='LOGISTICS_DELIVERY_FAILED') return 'falha';
+  if(!h.fonte) return p.envio_substatus==='TO_CONFIRM_RECEIVE'?'entregue':'semInfo';
+  return 'transito';
+}
 // em que momento o pedido foi cancelado
 function classeCanc(p){
   if(p.cancel_codigo==='pack_splitted'||p.envio_substatus==='pack_splitted') return 'interno';
@@ -220,6 +236,7 @@ function classeCanc(p){
 }
 function situacaoPacote(p){
   const h=p.envio_hist||{};
+  if(ehSp(p)){const k=rastSp(p);const u=h.ultimo;return [RS[k][0]+(k==='voltou'&&h.date_returned?' em '+dt(h.date_returned):'')+(u&&k!=='voltou'?' · '+u.desc+' ('+dt(u.date)+')':''),RS[k][1]];}
   if(h.date_returned||p.envio_substatus==='returned') return ['Voltou para você'+(h.date_returned?' em '+dt(h.date_returned):''),'ok'];
   if(['returning_to_sender','returned_to_hub','returning_to_hub'].includes(p.envio_substatus)) return ['Voltando para você','warn'];
   if(p.envio_status==='delivered') return ['Entregue ao comprador','ac'];
@@ -228,7 +245,9 @@ function situacaoPacote(p){
 }
 const SUB={printed:'Etiqueta impressa',ready_to_print:'Etiqueta a imprimir',buffered:'Em prazo de produção',invoice_pending:'Falta nota fiscal',dropped_off:'Postado na agência',picked_up:'Coletado',in_hub:'No centro do ML',in_packing_list:'Na lista de coleta do ML',in_warehouse:'No centro do ML',authorized_by_carrier:'Com a transportadora',ready_for_pickup:'Pronto p/ coleta',waiting_for_withdrawal:'Aguardando retirada'};
 const jaPostado=p=>POSTADO.has(p.envio_substatus||'');
+const SUBSP={UNPAID:['Aguardando pagamento','warn'],READY_TO_SHIP:['Pronto p/ enviar','warn'],PROCESSED:['Etiqueta gerada · aguardando coleta','warn'],RETRY_SHIP:['Reenviar','bad'],IN_CANCEL:['Comprador pediu cancelamento','bad']};
 function rotuloEnvio(p){
+  if(ehSp(p)){ if(SUBSP[p.envio_substatus]) return SUBSP[p.envio_substatus]; if(p.envio_postado_em||p.envio_substatus==='SHIPPED'){const k=rastSp(p);return RS[k];} }
   if(p.envio_status==='ready_to_ship'||p.envio_status==='handling'||p.envio_status==='pending'){
     if(jaPostado(p)) return ['Já postado · '+(SUB[p.envio_substatus]||p.envio_substatus),'ac'];
     if(SUB[p.envio_substatus]) return [SUB[p.envio_substatus],'warn'];
@@ -285,7 +304,7 @@ function aplicarConta(){
   if(conta!=='todas'&&!(dataAll.contas||[]).some(c=>c.id===conta)) conta='todas';
   const f=a=>conta==='todas'?(a||[]):(a||[]).filter(x=>!x.conta_id||x.conta_id===conta);
   data={...dataAll};
-  ['pedidos','a_enviar_antigos','a_liberar','mensagens','reclamacoes','devolucoes','vendas_dev','anuncios'].forEach(k=>data[k]=f(dataAll[k]));
+  ['pedidos','a_enviar_antigos','sp_pendentes','a_liberar','mensagens','reclamacoes','devolucoes','vendas_dev','anuncios'].forEach(k=>data[k]=f(dataAll[k]));
   if(conta!=='todas') data.contas=(dataAll.contas||[]).filter(c=>c.id===conta);
   const box=$('#conta'), cs=dataAll.contas||[];
   box.hidden=cs.length<2;
@@ -489,7 +508,8 @@ function desenhar0(soBadges){
   const pend=validos.concat(filtrar(data.a_enviar_antigos||[])).filter(p=>p.envio_tipo!=='fulfillment'&&['ready_to_ship','handling','pending'].includes(p.envio_status)&&!jaPostado(p));
   const at=pendAtend();
   const atr=pend.filter(p=>prazoInfo(p).k==='atrasado').length;
-  $('#b-ent').textContent=atr?atr+' atrasado'+(atr>1?'s':''):pend.length; $('#b-ent').className='badge'+(atr?'':' z');
+  const spVis=new Set(peds.map(p=>p.pedido_id)), spProb=peds.concat(filtrar(data.sp_pendentes||[]).filter(p=>!spVis.has(p.pedido_id))).filter(p=>ehSp(p)&&p.envio_postado_em&&['cancCaminho','voltando','voltou','perdido'].includes(rastSp(p))).length;
+  $('#b-ent').textContent=(atr?atr+' atrasado'+(atr>1?'s':''):pend.length)+(spProb?' · '+spProb+' Shopee não entregue':''); $('#b-ent').className='badge'+(atr||spProb?'':' z');
   const nc=peds.filter(p=>p.status==='cancelled').length; $('#b-can').textContent=nc;
   const cdf=mapaCustos(); const sem=new Set(((data.anuncios||[]).length?(data.anuncios||[]).filter(a=>a.status==='active').map(a=>({item_id:a.item_id,titulo:a.titulo,sku:(a.skus||'').split(' ')[0]})):(data.skus_todos||[])).filter(o=>cdf(o)==null).map(o=>o.item_id||o.sku));
   $('#b-luc').textContent=sem.size?sem.size+' sem custo':'ok'; $('#b-luc').className='badge'+(sem.size?'':' z');
@@ -498,7 +518,7 @@ function desenhar0(soBadges){
   $('#b-dev').textContent=dvAnd; $('#b-dev').className='badge'+(dvAnd?'':' z');
   if(soBadges) return;
   if(tab==='dev'){ devolucoes(); return; }
-  if(tab==='geral') geral(peds,validos); else if(tab==='pedidos') pedidos(peds); else if(tab==='entregas') entregas(validos,pend); else if(tab==='cancel') cancelamentos(peds); else if(tab==='repasse') repasse(validos); else if(tab==='lucro') lucro(validos,devolvidasDe(peds)); else atend();
+  if(tab==='geral') geral(peds,validos); else if(tab==='pedidos') pedidos(peds); else if(tab==='entregas') entregas(validos,pend,peds); else if(tab==='cancel') cancelamentos(peds); else if(tab==='repasse') repasse(validos); else if(tab==='lucro') lucro(validos,devolvidasDe(peds)); else atend();
 }
 
 function geral(peds,v){
@@ -512,8 +532,8 @@ function geral(peds,v){
     <div class="k pos"><span>Lucro final</span><b class="num">${brl(luc)}</b><small>${faltaC?`⚠ ${int(faltaC)} pedidos sem custo cadastrado`:(fat?Math.round(luc/fat*100)+'% do faturamento':'')}</small></div>
     <div class="k"><span>Ticket médio</span><b class="num">${brl(v.length?fat/v.length:0)}</b><small>${int(un)} peças vendidas</small></div>
     <div class="k neg"><span>Cancelados</span><b class="num">${int(canc)}</b><small>${peds.length?Math.round(canc/peds.length*100):0}% dos pedidos</small></div>
-    <div class="k"><span>Repasse do Mercado Livre</span><b class="num">${brl(rec)}</b><small>o que cai na conta · ${fat?Math.round(rec/fat*100):0}% da venda</small></div>
-    <div class="k"><span>Tarifas e frete do ML</span><b class="num">${brl(fat-rec)}</b><small>${fat?((fat-rec)/fat*100).toFixed(1):0}% do faturamento</small></div>
+    <div class="k"><span>Repasse ${mp==='shopee'?'da Shopee':mp==='todos'?'dos marketplaces':'do Mercado Livre'}</span><b class="num">${brl(rec)}</b><small>o que cai na conta · ${fat?Math.round(rec/fat*100):0}% da venda</small></div>
+    <div class="k"><span>Tarifas e frete ${mp==='shopee'?'da Shopee':mp==='todos'?'dos marketplaces':'do ML'}</span><b class="num">${brl(fat-rec)}</b><small>${fat?((fat-rec)/fat*100).toFixed(1):0}% do faturamento</small></div>
     <div class="k"><span>Reclamações abertas</span><b class="num">${int(filtrar(data.reclamacoes).length)}</b><small>devoluções e mediações</small></div>
     <div class="k"><span>Conversas sem resposta</span><b class="num">${int(convs().filter(c=>c.pend).length)}</b><small>pós-venda, últimos 15 dias</small></div>
   </div>
@@ -558,7 +578,8 @@ function pedidos(peds){
 }
 
 let entSel=null, przSel=null;
-function entregas(v,pend){
+let rsSel=null;
+function entregas(v,pend,peds){
   const grupos={};
   v.forEach(p=>{const t=tipoNome(p.envio_tipo);(grupos[t]=grupos[t]||{n:0,st:{}}).n++;const s=rotuloEnvio(p)[0];grupos[t].st[s]=(grupos[t].st[s]||0)+1;});
   const ordem=Object.entries(grupos).sort((a,b)=>b[1].n-a[1].n);
@@ -568,18 +589,52 @@ function entregas(v,pend){
   const przLista=przSel&&porPrazo[przSel.k]?ordPr(porPrazo[przSel.k].filter(p=>!przSel.t||tipoNome(p.envio_tipo)===przSel.t)):null;
   const przNome=przSel?((GR.find(g=>g[0]===przSel.k)||[,''])[1]+(przSel.t?' · '+przSel.t:'')):'';
   const selLista=entSel?v.filter(p=>tipoNome(p.envio_tipo)===entSel.t&&rotuloEnvio(p)[0]===entSel.s):[];
-  out.innerHTML=`<div class="cards">${ordem.map(([t,g])=>`<div class="c"><h3>${esc(t)}</h3><div class="big num">${int(g.n)}</div><ul>${Object.entries(g.st).sort((a,b)=>b[1]-a[1]).map(([s,n])=>`<li class="clk ${entSel&&entSel.t===t&&entSel.s===s?'sel':''}" data-et="${esc(t)}" data-es="${esc(s)}" title="Ver pedidos"><span>${esc(s)} ›</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`).join('')||'<div class="empty">Sem pedidos no período.</div>'}</div>
+  out.innerHTML=`${painelRastSp(peds||v)}<div class="cards">${ordem.map(([t,g])=>`<div class="c"><h3>${esc(t)}</h3><div class="big num">${int(g.n)}</div><ul>${Object.entries(g.st).sort((a,b)=>b[1]-a[1]).map(([s,n])=>`<li class="clk ${entSel&&entSel.t===t&&entSel.s===s?'sel':''}" data-et="${esc(t)}" data-es="${esc(s)}" title="Ver pedidos"><span>${esc(s)} ›</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`).join('')||'<div class="empty">Sem pedidos no período.</div>'}</div>
   ${entSel?`<div class="panel" id="entsel"><h2>${esc(entSel.t)} · ${esc(entSel.s)}<small>${int(selLista.length)} pedidos</small> <button class="btn" id="entx" style="float:right;min-height:32px;padding:4px 10px">Fechar ✕</button></h2>${tabela(selLista)}</div>`:''}
   <div class="panel"><h2>Precisam ser enviados<small>${int(pend.length)} pedidos · separados pelo prazo de postagem do ML</small></h2>
   <div class="cards" style="margin:4px 0 6px">${GR.filter(g=>porPrazo[g[0]]).map(g=>`<div class="c"><h3 class="clk-h ${przSel&&przSel.k===g[0]&&!przSel.t?'sel':''}" data-pk="${g[0]}" title="Ver todos"><span class="pill ${g[2]}">${esc(g[1])}</span> <span class="sync">ver todos ›</span></h3><div class="big num">${int(porPrazo[g[0]].length)}</div><ul>${Object.entries(porPrazo[g[0]].reduce((m,p)=>{const t=tipoNome(p.envio_tipo);m[t]=(m[t]||0)+1;return m;},{})).map(([t,n])=>`<li class="clk ${przSel&&przSel.k===g[0]&&przSel.t===t?'sel':''}" data-pk="${g[0]}" data-pt="${esc(t)}" title="Ver pedidos"><span>${esc(t)} ›</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`).join('')}</div>
   ${przLista?`<div class="panel" id="przsel" style="border-color:var(--ac)"><h2>${esc(przNome)}<small>${int(przLista.length)} pedidos</small> <button class="btn" id="przx" style="float:right;min-height:32px;padding:4px 10px">Fechar ✕</button></h2>${tabela(przLista,true)}</div>`:''}
   ${GR.filter(g=>porPrazo[g[0]]).map(g=>`<h2 style="font-size:14px;margin:16px 0 6px"><span class="pill ${g[2]}">${esc(g[1])}</span> ${int(porPrazo[g[0]].length)}</h2>${tabela(porPrazo[g[0]].sort((a,b)=>new Date(a.envio_prazo||a.data_pedido)-new Date(b.envio_prazo||b.data_pedido)),true)}`).join('')||'<div class="empty">Nada pendente de envio. 👍</div>'}
   <p class="sync" style="margin-top:12px">Clique numa linha dos quadros acima para ver os pedidos. O prazo vem do próprio Mercado Livre (data limite para postar). Pedidos que já foram postados e estão no centro ou na lista de coleta do ML não aparecem aqui.</p></div>`;
-  out.querySelectorAll('li.clk[data-et]').forEach(li=>li.addEventListener('click',()=>{const t=li.dataset.et,s=li.dataset.es;entSel=(entSel&&entSel.t===t&&entSel.s===s)?null:{t,s};entregas(v,pend);const e=$('#entsel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'});}));
-  const x=$('#entx'); if(x) x.addEventListener('click',()=>{entSel=null;entregas(v,pend);});
+  out.querySelectorAll('li.clk[data-et]').forEach(li=>li.addEventListener('click',()=>{const t=li.dataset.et,s=li.dataset.es;entSel=(entSel&&entSel.t===t&&entSel.s===s)?null:{t,s};entregas(v,pend,peds);const e=$('#entsel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'});}));
+  const x=$('#entx'); if(x) x.addEventListener('click',()=>{entSel=null;entregas(v,pend,peds);});
   out.querySelectorAll('[data-pk]').forEach(el=>el.addEventListener('click',()=>{const k=el.dataset.pk,t=el.dataset.pt||null;
-    przSel=(przSel&&przSel.k===k&&przSel.t===t)?null:{k,t};entregas(v,pend);const e=$('#przsel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'});}));
-  const px=$('#przx'); if(px) px.addEventListener('click',()=>{przSel=null;entregas(v,pend);});
+    przSel=(przSel&&przSel.k===k&&przSel.t===t)?null:{k,t};entregas(v,pend,peds);const e=$('#przsel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'});}));
+  const px=$('#przx'); if(px) px.addEventListener('click',()=>{przSel=null;entregas(v,pend,peds);});
+  out.querySelectorAll('[data-rs]').forEach(el=>el.addEventListener('click',()=>{const k=el.dataset.rs,t=el.dataset.rt||null;rsSel=(rsSel&&rsSel.k===k&&rsSel.t===t)?null:{k,t};entregas(v,pend,peds);const e=$('#rssel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'});}));
+  const rx=$('#rsx'); if(rx) rx.addEventListener('click',()=>{rsSel=null;entregas(v,pend,peds);});
+  out.querySelectorAll('[data-rcb]').forEach(b=>b.addEventListener('click',async()=>{b.disabled=true;const id=b.dataset.rcb,rec=b.dataset.v==='1';
+    try{const {data:{session}}=await sb.auth.getSession();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify({acao:'pacote_recebido',pedido_id:id,recebido:rec})});const j=await r.json();if(!r.ok)throw new Error(j.erro||'Erro');
+      [dataAll&&dataAll.pedidos,dataAll&&dataAll.sp_pendentes,data.pedidos,data.sp_pendentes].forEach(l=>(l||[]).forEach(p=>{if(p.pedido_id===id||(p.pedidos||[]).some(x=>x.pedido_id===id)){p.envio_hist={...(p.envio_hist||{})};if(j.recebido_em)p.envio_hist.recebido_em=j.recebido_em;else delete p.envio_hist.recebido_em;}}));
+      desenhar();}catch(e){b.disabled=false;b.textContent='Erro: '+e.message+' · tentar de novo';}}));
+}
+
+// rastreio Shopee: só Entrega Direta e Shopee Express (e as outras que a Shopee leva), dos pacotes que já saíram
+function painelRastSp(peds0){
+  const vis=new Set(peds0.map(p=>p.pedido_id)), peds=peds0.concat(filtrar(data.sp_pendentes||[]).filter(p=>!vis.has(p.pedido_id)));
+  const l=peds.filter(p=>ehSp(p)&&p.envio_tipo!=='Full'&&p.envio_tipo!=='Retirada pelo Comprador'&&(p.envio_postado_em||['SHIPPED','TO_CONFIRM_RECEIVE'].includes(p.envio_substatus)));
+  if(!l.length) return '';
+  const by={}; l.forEach(p=>{const k=rastSp(p);(by[k]=by[k]||[]).push(p);});
+  const ORD=[['cancCaminho','Cancelado no caminho: não foi entregue e ainda não voltou'],['voltando','Não entregue: a Shopee está devolvendo'],['voltou','A Shopee marcou como devolvido: confira se chegou e marque “Recebi”'],['falha','Teve tentativa de entrega que falhou'],['perdido','Extraviado'],['transito','A caminho do comprador'],['semInfo','Aguardando rastreio'],['recebido','Você confirmou que o pacote voltou'],['entregue','Entregue']];
+  const tipos=[...new Set(l.map(p=>tipoNome(p.envio_tipo)))];
+  const card=([k,txt])=>{const g=by[k]||[];if(!g.length&&!['cancCaminho','falha','transito'].includes(k))return '';
+    const pt={};g.forEach(p=>{const t=tipoNome(p.envio_tipo);pt[t]=(pt[t]||0)+1;});
+    return `<div class="c"${['cancCaminho','voltando','voltou','perdido'].includes(k)&&g.length?' style="border-color:rgba(244,63,94,.5)"':''}><h3 class="clk-h ${rsSel&&rsSel.k===k&&!rsSel.t?'sel':''}" data-rs="${k}" title="Ver pedidos"><span class="pill ${RS[k][1]}">${esc(RS[k][0].split(' · ')[0])}</span> <span class="sync">ver ›</span></h3><div class="big num">${int(g.length)}</div><ul><li><span style="color:var(--mute)">${esc(txt)}</span></li>${Object.entries(pt).sort((a,b)=>b[1]-a[1]).map(([t,n])=>`<li class="clk ${rsSel&&rsSel.k===k&&rsSel.t===t?'sel':''}" data-rs="${k}" data-rt="${esc(t)}"><span>${esc(t)} ›</span><b class="num">${int(n)}</b></li>`).join('')}</ul></div>`;};
+  let lista='';
+  if(rsSel){
+    const sel=(by[rsSel.k]||[]).filter(p=>!rsSel.t||tipoNome(p.envio_tipo)===rsSel.t).sort((a,b)=>new Date((b.envio_hist||{}).ultimo?.date||b.cancelado_em||b.data_pedido)-new Date((a.envio_hist||{}).ultimo?.date||a.cancelado_em||a.data_pedido));
+    lista=`<div class="panel" id="rssel" style="border-color:var(--ac)"><h2>${esc(RS[rsSel.k][0])}${rsSel.t?' · '+esc(rsSel.t):''}<small>${int(sel.length)} pacotes</small> <button class="btn" id="rsx" style="float:right;min-height:32px;padding:4px 10px">Fechar ✕</button></h2>
+    <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Saiu em</th><th>Produto</th><th>Envio</th><th>Rastreio</th><th>Última atualização</th><th class="r">Valor</th></tr></thead><tbody>${sel.map(p=>{const h=p.envio_hist||{},i0=(p.itens||[])[0]||{},u=h.ultimo;
+      return `<tr><td data-l="Saiu em" class="num">${dt(p.envio_postado_em)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')}${i0.variacao?' · '+esc(i0.variacao):''} · <a href="${urlVenda(p.pedido_id)}" target="_blank" rel="noopener">#${esc(p.pedido_id)}</a>${cpBtn(p.pedido_id)}${p.comprador?' · '+esc(p.comprador):''}${lojaTag(p)}</small></td>
+      <td data-l="Envio">${esc(tipoNome(p.envio_tipo))}${p.status==='cancelled'?`<br><span class="pill bad">Cancelado ${dt(p.cancelado_em)}</span><br><small class="sync">${esc(CANC_MOT[p.cancel_codigo]||p.cancel_codigo||'')}</small>`:''}</td>
+      <td data-l="Rastreio" class="num">${h.rastreio?esc(h.rastreio)+cpBtn(h.rastreio):'—'}${h.tentativas?`<br><small class="sync">${int(h.tentativas)} tentativa${h.tentativas>1?'s':''} falha${h.tentativas>1?'s':''}</small>`:''}</td>
+      <td data-l="Última atualização">${u?`${esc(u.desc||u.st)}<br><small class="sync">${dt(u.date)}</small>`:'<span class="sync">sem informação ainda</span>'}${(h.eventos||[]).length>1?`<details><summary class="sync" style="cursor:pointer">ver histórico (${h.eventos.length})</summary><ul style="margin:6px 0 0 16px;padding:0">${h.eventos.slice().reverse().map(e=>`<li><small>${dt(e.date)} · ${esc(e.desc||e.st)}</small></li>`).join('')}</ul></details>`:''}</td>
+      <td data-l="Valor" class="r num">${brl(p.total)}${(p.status==='cancelled'||h.date_voltando||h.date_returned||h.recebido_em)?`<br><button class="btn" data-rcb="${esc(p.pedido_id)}" data-v="${h.recebido_em?0:1}" style="min-height:32px;padding:4px 10px;margin-top:6px">${h.recebido_em?'↩ Desfazer ('+dt(h.recebido_em)+')':'✔ Recebi o pacote'}</button>`:''}</td></tr>`;}).join('')||'<tr><td colspan="6" class="full empty">Nenhum pacote.</td></tr>'}</tbody></table></div></div>`;
+  }
+  const alerta=['cancCaminho','voltando','voltou','perdido'].reduce((n,k)=>n+(by[k]||[]).length,0);
+  return `<div class="panel" style="border-color:${alerta?'rgba(244,63,94,.45)':'var(--line)'}"><h2>Rastreio Shopee<small>${tipos.map(esc).join(' · ')} · ${int(l.length)} pacotes que saíram · atualiza a cada 15 min</small></h2>
+  <div class="cards" style="margin:4px 0 6px">${ORD.map(card).join('')}</div>
+  ${alerta?`<p class="sync" style="color:var(--bad,#f43f5e)">⚠ ${int(alerta)} pacote${alerta>1?'s':''} não entregue${alerta>1?'s':''} que ainda não ${alerta>1?'foram confirmados':'foi confirmado'} de volta. Quando o pacote chegar aí, abra o quadro e clique em “✔ Recebi o pacote”.</p>`:'<p class="sync">Nenhum pacote com problema na entrega. 👍</p>'}</div>${lista}`;
 }
 
 let diaSel=null;
@@ -677,7 +732,7 @@ function lucro(v,devs){
   <div class="panel"><h2>Lucro do período<small>vendas pagas</small></h2>
     <div class="wf">
       <div><span>Faturamento</span><b class="num">${brl(fat)}</b></div>
-      <div class="neg"><span>− Tarifas e frete do Mercado Livre</span><span class="num">${brl(S('ml')+S('fFlex'))}</span></div>
+      <div class="neg"><span>− Tarifas e frete ${mp==='shopee'?'da Shopee':mp==='todos'?'(ML + Shopee)':'do Mercado Livre'}</span><span class="num">${brl(S('ml')+S('fFlex'))}</span></div>
       ${S('fFlex')?`<div><span>+ Frete recebido nas entregas Flex</span><span class="num">${brl(S('fFlex'))}</span></div>`:''}
       <div class="tot"><span>= Repasse (cai na conta)</span><span class="num">${brl(S('receb'))}</span></div>
       <div class="neg"><span>− Custo dos produtos</span><span class="num">${brl(S('cp'))}</span></div>
@@ -863,7 +918,7 @@ function cancelamentos(peds){
     return `<tr><td data-l="Cancelado" class="num">${dt(p.cancelado_em)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}<small>${esc(i0.sku||'sem SKU')} · pedido em ${dt(p.data_pedido)} · <a href="${urlVenda(p.pedido_id)}" target="_blank" rel="noopener">#${esc(p.pedido_id)}</a>${cpBtn(p.pedido_id)}</small></td>
     <td data-l="Valor" class="r num">${brl(p.total)}</td><td data-l="Envio">${esc(tipoNome(p.envio_tipo))}</td><td data-l="Motivo">${esc(CANC_MOT[p.cancel_codigo]||p.cancel_codigo||'—')}<br><small style="color:var(--mute)">por ${esc(CANC_POR[p.cancel_por]||p.cancel_por||'—')}</small></td>
     ${cvis!=='antes'?`<td data-l="Postado" class="num">${dt(p.envio_postado_em||h.date_shipped)}</td><td data-l="Pacote"><span class="pill ${sp[1]}">${esc(sp[0])}</span></td>`:''}</tr>`;}).join('')}</tbody></table></div>`:'<div class="empty">Nenhum pedido aqui no período.</div>'}
-  <p class="sync" style="margin-top:12px">Ajustes internos do Mercado Livre (divisão de pacote) não contam como cancelamento. Pedidos cancelados mais antigos vão sendo conferidos a cada atualização.</p></div>`;
+  <p class="sync" style="margin-top:12px">Ajustes internos do Mercado Livre (divisão de pacote) não contam como cancelamento. Na Shopee, a coluna Pacote mostra o rastreio: se o pedido foi cancelado no caminho e se o pacote já voltou. Pedidos cancelados mais antigos vão sendo conferidos a cada atualização.</p></div>`;
   out.querySelectorAll('[data-cv]').forEach(b=>b.addEventListener('click',()=>{cvis=b.dataset.cv;cancelamentos(peds);}));
 }
 function convs(){
