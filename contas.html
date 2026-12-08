@@ -522,7 +522,7 @@ function desenhar0(soBadges){
   const spVis=new Set(peds.map(p=>p.pedido_id)), spProb=peds.concat(filtrar(data.sp_pendentes||[]).filter(p=>!spVis.has(p.pedido_id))).filter(p=>ehSp(p)&&p.envio_postado_em&&['cancCaminho','voltando','voltou','perdido'].includes(rastSp(p))).length;
   $('#b-ent').textContent=(atr?atr+' atrasado'+(atr>1?'s':''):pend.length)+(spProb?' · '+spProb+' Shopee não entregue':''); $('#b-ent').className='badge'+(atr||spProb?'':' z');
   const nc=peds.filter(p=>p.status==='cancelled').length; $('#b-can').textContent=nc;
-  const cdf=mapaCustos(); const sem=new Set(((data.anuncios||[]).length?(data.anuncios||[]).filter(a=>a.status==='active').map(a=>({item_id:a.item_id,titulo:a.titulo,sku:(a.skus||'').split(' ')[0]})):(data.skus_todos||[])).filter(o=>cdf(o)==null).map(o=>o.item_id||o.sku));
+  const cdf=mapaCustos(); const sem=new Set(((data.anuncios||[]).length?(data.anuncios||[]).filter(a=>a.status==='active').map(a=>({item_id:a.item_id,titulo:a.titulo,sku:(a.skus||'').split(String(a.item_id).startsWith('shopee-')?/\s*\|\s*/:' ')[0]})):(data.skus_todos||[])).filter(o=>cdf(o)==null).map(o=>o.item_id||o.sku));
   $('#b-luc').textContent=sem.size?sem.size+' sem custo':'ok'; $('#b-luc').className='badge'+(sem.size?'':' z');
   $('#b-at').textContent=at; $('#b-at').className='badge'+(at?'':' z');
   const dvAnd=(data.devolucoes||[]).map(faseDev).filter(f=>['aguardando','caminho','chegou'].includes(f.k)).length;
@@ -718,9 +718,9 @@ function lucro(v,devs){
   // vendidos no período, por produto
   const per=new Map(); v.forEach(p=>(p.itens||[]).forEach(i=>{const k=i.sku||('mlb:'+(i.item_id||''));per.set(k,(per.get(k)||0)+(+i.qtd||0));}));
   // todos os anúncios da conta + itens vendidos de anúncios que já não existem
-  const vistos=new Set((data.anuncios||[]).map(a=>a.item_id));
-  const perItem=new Map(); v.forEach(p=>(p.itens||[]).forEach(i=>perItem.set(i.item_id,(perItem.get(i.item_id)||0)+(+i.qtd||0))));
-  let todos=[...(data.anuncios||[]).map(a=>{const sk=(a.skus||'').split(' ').filter(Boolean);return {item_id:a.item_id,titulo:a.titulo,sku:sk[0]||'',skus:sk,preco:a.preco,status:a.status,qtd:a.vendidos||0,chave:'mlb:'+a.item_id,qp:perItem.get(a.item_id)||0};}),
+  const vistos=new Set((data.anuncios||[]).flatMap(a=>[a.item_id,String(a.item_id).replace(/^shopee-/,'')]));
+  const perItem=new Map(); v.forEach(p=>(p.itens||[]).forEach(i=>{const k=(p.marketplace==='shopee'?'shopee-':'')+i.item_id;perItem.set(k,(perItem.get(k)||0)+(+i.qtd||0));}));
+  let todos=[...(data.anuncios||[]).map(a=>{const sk=(a.skus||'').split(String(a.item_id).startsWith('shopee-')?/\s*\|\s*/:' ').filter(Boolean);return {item_id:a.item_id,titulo:a.titulo,sku:sk[0]||'',skus:sk,preco:a.preco,status:a.status,qtd:a.vendidos||0,chave:'mlb:'+a.item_id,qp:perItem.get(a.item_id)||0};}),
     ...(data.skus_todos||[]).filter(o=>!vistos.has(o.item_id)).map(o=>({...o,skus:o.sku?[o.sku]:[],chave:chaveProd(o),qp:per.get(o.sku||('mlb:'+(o.item_id||'')))||0}))]
     .map(o=>({...o,custo:cdf(o)}));
   // anúncios ativos por padrão; pausados/inativos só quando você escolher
