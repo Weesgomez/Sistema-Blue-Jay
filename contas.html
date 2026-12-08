@@ -212,6 +212,10 @@ Object.assign(CANC_MOT,{'Unpaid Order':'Pagamento não feito','Others':'Outro mo
 const CANC_POR={buyer:'Comprador',seller:'Você',meli:'Marketplace'};
 // ----- rastreio da Shopee (Entrega Direta, Shopee Express…) -----
 const ehSp=p=>p&&p.marketplace==='shopee';
+// variações (SKUs) de um anúncio da Shopee — tira o código numérico do produto, que não é variação
+const varsSp=a=>String(a.item_id||'').startsWith('shopee-')?[...new Set(String(a.skus||'').split(/\s*\|\s*/).map(x=>x.trim()).filter(x=>x&&!/^\d{6,}$/.test(x)))]:[];
+// custo de um anúncio: se tem várias variações, só conta como "com custo" quando todas têm
+const custoAnuncio=(cdf,a)=>{const vs=a.vars||varsSp(a);if(vs.length>1){const cs=vs.map(sk=>cdf({sku:sk,titulo:a.titulo,item_id:a.item_id&&String(a.item_id).replace(/^shopee-/,'')}));return cs.some(c=>c==null)?null:cs[0];}return cdf(a);};
 const RS={transito:['A caminho','ac'],falha:['Tentativa de entrega falhou','bad'],cancCaminho:['Cancelado no caminho · pacote ainda não voltou','bad'],voltando:['Voltando para você','warn'],voltou:['Shopee diz que voltou · confira se chegou','warn'],recebido:['Pacote recebido de volta','ok'],entregue:['Entregue ao comprador','ok'],perdido:['Extraviado','bad'],semInfo:['Aguardando rastreio','']};
 function rastSp(p){
   const h=p.envio_hist||{}, canc=p.status==='cancelled';
@@ -297,9 +301,10 @@ function mapaCustos(){
     const it=typeof item==='string'?{sku:item}:(item||{}); const sku=it.sku||'', tt=semAcento(it.titulo);
     let v;
     // prioridade: custo editado no próprio anúncio > custo do SKU > regras
-    if(it.item_id&&ex.has('mlb:'+String(it.item_id).toLowerCase())&&(v=eff(ex.get('mlb:'+String(it.item_id).toLowerCase()),q))!=null) return v;
-    if(it.item_id&&/^\d+$/.test(String(it.item_id))&&ex.has('mlb:shopee-'+it.item_id)&&(v=eff(ex.get('mlb:shopee-'+it.item_id),q))!=null) return v;
+    if(it.item_id&&!(it.vars&&it.vars.length>1)&&!/^shopee-/i.test(String(it.item_id))&&ex.has('mlb:'+String(it.item_id).toLowerCase())&&(v=eff(ex.get('mlb:'+String(it.item_id).toLowerCase()),q))!=null) return v;
     if(sku&&ex.has(sku.toLowerCase())&&(v=eff(ex.get(sku.toLowerCase()),q))!=null) return v;
+    if(it.item_id&&/^\d+$/.test(String(it.item_id))&&ex.has('mlb:shopee-'+it.item_id)&&(v=eff(ex.get('mlb:shopee-'+it.item_id),q))!=null) return v;
+    if(it.item_id&&/^shopee-/i.test(String(it.item_id))&&ex.has('mlb:'+String(it.item_id).toLowerCase())&&(v=eff(ex.get('mlb:'+String(it.item_id).toLowerCase()),q))!=null) return v;
     if(sku&&(v=pecaSku(sku.toLowerCase(),q))!=null) return v*kitQtd(it);
     for(const r of regras){ if(r.t?(r.t.every(alts=>alts.some(w=>tt.includes(w)))&&!r.neg.some(w=>new RegExp('(^|[^a-z0-9])'+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).test(tt))):(sku&&r.re.test(sku))){ v=eff(r.k,q); if(v!=null) return v*kitQtd(it); } }
     return null;
@@ -533,7 +538,7 @@ function desenhar0(soBadges){
   const spVis=new Set(peds.map(p=>p.pedido_id)), spProb=peds.concat(filtrar(data.sp_pendentes||[]).filter(p=>!spVis.has(p.pedido_id))).filter(p=>ehSp(p)&&p.envio_postado_em&&['cancCaminho','voltando','voltou','perdido'].includes(rastSp(p))).length;
   $('#b-ent').textContent=(atr?atr+' atrasado'+(atr>1?'s':''):pend.length)+(spProb?' · '+spProb+' Shopee não entregue':''); $('#b-ent').className='badge'+(atr||spProb?'':' z');
   const nc=peds.filter(p=>p.status==='cancelled').length; $('#b-can').textContent=nc;
-  const cdf=mapaCustos(); const sem=new Set(((data.anuncios||[]).length?(data.anuncios||[]).filter(a=>a.status==='active').map(a=>({item_id:a.item_id,titulo:a.titulo,sku:(a.skus||'').split(String(a.item_id).startsWith('shopee-')?/\s*\|\s*/:' ')[0]})):(data.skus_todos||[])).filter(o=>cdf(o)==null).map(o=>o.item_id||o.sku));
+  const cdf=mapaCustos(); const sem=new Set(((data.anuncios||[]).length?(data.anuncios||[]).filter(a=>a.status==='active').map(a=>({item_id:a.item_id,titulo:a.titulo,vars:varsSp(a),sku:(a.skus||'').split(String(a.item_id).startsWith('shopee-')?/\s*\|\s*/:' ')[0]})):(data.skus_todos||[])).filter(o=>custoAnuncio(cdf,o)==null).map(o=>o.item_id||o.sku));
   $('#b-luc').textContent=sem.size?sem.size+' sem custo':'ok'; $('#b-luc').className='badge'+(sem.size?'':' z');
   $('#b-at').textContent=at; $('#b-at').className='badge'+(at?'':' z');
   const dvAnd=(data.devolucoes||[]).map(faseDev).filter(f=>['aguardando','caminho','chegou'].includes(f.k)).length;
@@ -731,9 +736,10 @@ function lucro(v,devs){
   // todos os anúncios da conta + itens vendidos de anúncios que já não existem
   const vistos=new Set((data.anuncios||[]).flatMap(a=>[a.item_id,String(a.item_id).replace(/^shopee-/,'')]));
   const perItem=new Map(); v.forEach(p=>(p.itens||[]).forEach(i=>{const k=(p.marketplace==='shopee'?'shopee-':'')+i.item_id;perItem.set(k,(perItem.get(k)||0)+(+i.qtd||0));}));
-  let todos=[...(data.anuncios||[]).map(a=>{const sk=(a.skus||'').split(String(a.item_id).startsWith('shopee-')?/\s*\|\s*/:' ').filter(Boolean);return {item_id:a.item_id,titulo:a.titulo,sku:sk[0]||'',skus:sk,preco:a.preco,status:a.status,qtd:a.vendidos||0,chave:'mlb:'+a.item_id,qp:perItem.get(a.item_id)||0};}),
+  let todos=[...(data.anuncios||[]).map(a=>{const sk=(a.skus||'').split(String(a.item_id).startsWith('shopee-')?/\s*\|\s*/:' ').filter(Boolean);return {item_id:a.item_id,titulo:a.titulo,sku:sk[0]||'',skus:sk,preco:a.preco,status:a.status,qtd:a.vendidos||0,chave:'mlb:'+a.item_id,vars:varsSp(a),qp:perItem.get(a.item_id)||0};}),
     ...(data.skus_todos||[]).filter(o=>!vistos.has(o.item_id)).map(o=>({...o,skus:o.sku?[o.sku]:[],chave:chaveProd(o),qp:per.get(o.sku||('mlb:'+(o.item_id||'')))||0}))]
-    .map(o=>({...o,custo:cdf(o)}));
+    .map(o=>({...o,custo:custoAnuncio(cdf,o)}));
+  const nomeVar=new Map(); (data.pedidos||[]).forEach(p=>ehSp(p)&&(p.itens||[]).forEach(i=>{if(i.sku&&i.variacao&&!nomeVar.has(i.sku.toLowerCase()))nomeVar.set(i.sku.toLowerCase(),i.variacao);}));
   // anúncios ativos por padrão; pausados/inativos só quando você escolher
   const ativo=o=>o.status==='active', nAt=todosAll=>todosAll.filter(ativo).length;
   const todosAll=todos, nAtivos=nAt(todosAll), nInat=todosAll.length-nAtivos;
@@ -806,8 +812,9 @@ function lucro(v,devs){
       <td class="full prod">${esc(o.titulo||'—')}<small>${esc(o.item_id||'')} · ${o.skus&&o.skus.length?esc(o.skus.slice(0,4).join(', '))+(o.skus.length>4?' +'+(o.skus.length-4):''):'<span style="color:var(--warn)">sem SKU</span>'}${k>1?' · kit com '+k:''}${o.status&&o.status!=='active'?' · '+(o.status==='paused'?'pausado':o.status==='closed'?'encerrado':esc(o.status)):''}</small></td>
       <td data-l="Preço" class="r num">${o.preco!=null?brl(o.preco):'—'}</td>
       <td data-l="Vendidos" class="r num">${int(o.qtd)}</td><td data-l="No período" class="r num">${int(o.qp)}</td>
-      <td data-l="Custo" class="r num">${o.custo==null?'<span class="pill warn">sem custo</span>':brl(o.custo)+(ex==null?'<br><small class="sync">pela regra</small>':'')}</td>
-      <td data-l="Custo/peça" class="r">${o.chave?`<span class="ed"><input class="in cst ed-in" data-k="${esc(o.chave)}" data-kit="${k}" inputmode="decimal" value="${esc(ex!=null?val(Math.round(ex/k*100)/100):'')}" placeholder="${o.custo!=null?esc(val(Math.round(o.custo/k*100)/100)):'R$'}" aria-label="Custo por peça"><button class="btn ed-ok" data-k="${esc(o.chave)}" disabled>Salvar</button></span>`:''}</td></tr>`;}).join('')||'<tr><td class="full empty" colspan="7">Nenhum anúncio com esse filtro.</td></tr>'}
+      <td data-l="Custo" class="r num">${o.vars&&o.vars.length>1?(o.custo==null?'<span class="pill warn">'+(o.vars.some(sk=>cdf({sku:sk,titulo:o.titulo})!=null)?'falta variação':'sem custo')+'</span>':'<small class="sync">por variação</small>'):o.custo==null?'<span class="pill warn">sem custo</span>':brl(o.custo)+(ex==null?'<br><small class="sync">pela regra</small>':'')}</td>
+      <td data-l="Custo/peça" class="r">${o.vars&&o.vars.length>1?`<div style="display:grid;gap:4px;justify-items:end"><small class="sync">custo de cada variação</small>${o.vars.map(sk=>{const xv=exatos.get(sk.toLowerCase()), cv=cdf({sku:sk,titulo:o.titulo});const nm=nomeVar.get(sk.toLowerCase());
+        return `<span class="ed" title="${esc(sk)}"><small style="max-width:150px;text-align:right;line-height:1.2">${esc(nm||sk)}${nm?`<br><span class="sync">${esc(sk)}</span>`:''}</small><input class="in cst ed-in" data-k="${esc(sk)}" data-kit="1" inputmode="decimal" style="max-width:90px" value="${esc(xv!=null?val(xv):'')}" placeholder="${cv!=null?esc(val(cv)):'R$'}" aria-label="Custo da variação ${esc(sk)}"><button class="btn ed-ok" disabled>Salvar</button></span>`;}).join('')}</div>`:o.chave?`<span class="ed"><input class="in cst ed-in" data-k="${esc(o.chave)}" data-kit="${k}" inputmode="decimal" value="${esc(ex!=null?val(Math.round(ex/k*100)/100):'')}" placeholder="${o.custo!=null?esc(val(Math.round(o.custo/k*100)/100)):'R$'}" aria-label="Custo por peça"><button class="btn ed-ok" data-k="${esc(o.chave)}" disabled>Salvar</button></span>`:''}</td></tr>`;}).join('')||'<tr><td class="full empty" colspan="7">Nenhum anúncio com esse filtro.</td></tr>'}
     </tbody></table></div>
     ${lista.length>lucLim*10?`<button class="btn more" id="mais-p">Mostrar mais (${int(lista.length-lucLim*10)})</button>`:''}
     <h2 style="font-size:15px;margin:22px 0 8px">Regras (custo por peça)</h2>
