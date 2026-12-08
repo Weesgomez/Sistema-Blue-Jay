@@ -284,13 +284,23 @@ function mapaCustos(){
     else ex.set(k.toLowerCase(),k);
   });
   regras.sort((a,b)=>b.n-a.n);
+  // mesmo SKU vendido em outro marketplace: usa o custo que você pôs no anúncio do Mercado Livre com esse SKU
+  // (custo por peça = custo do anúncio ÷ kit do anúncio; vale o valor que mais se repete)
+  const porSku=new Map();
+  (((typeof dataAll!=='undefined'&&dataAll&&dataAll.anuncios)||data.anuncios)||[]).forEach(a=>{const k='mlb:'+String(a.item_id).toLowerCase();if(!ex.has(k))return;
+    const raw=String(a.skus||'').trim().toLowerCase(); if(!raw) return;
+    [...new Set([raw,...raw.split(/\s*\|\s*/),...raw.split(/\s+/)].map(x=>x.trim()).filter(Boolean))].forEach(sk=>{if(!porSku.has(sk))porSku.set(sk,[]);porSku.get(sk).push({k:ex.get(k),kit:kitQtd({titulo:a.titulo,sku:sk})});});});
+  const pecaSku=(sku,q)=>{const l=porSku.get(sku);if(!l)return null;const cont=new Map();l.forEach(o=>{const v=eff(o.k,q);if(v==null)return;const pc=Math.round(v/o.kit*100)/100;cont.set(pc,(cont.get(pc)||0)+1);});
+    let best=null,n=0;cont.forEach((c,v)=>{if(c>n){n=c;best=v;}});return best;};
   return (item,quando)=>{
     const q=quando?new Date(quando).getTime():null;
     const it=typeof item==='string'?{sku:item}:(item||{}); const sku=it.sku||'', tt=semAcento(it.titulo);
     let v;
     // prioridade: custo editado no próprio anúncio > custo do SKU > regras
     if(it.item_id&&ex.has('mlb:'+String(it.item_id).toLowerCase())&&(v=eff(ex.get('mlb:'+String(it.item_id).toLowerCase()),q))!=null) return v;
+    if(it.item_id&&/^\d+$/.test(String(it.item_id))&&ex.has('mlb:shopee-'+it.item_id)&&(v=eff(ex.get('mlb:shopee-'+it.item_id),q))!=null) return v;
     if(sku&&ex.has(sku.toLowerCase())&&(v=eff(ex.get(sku.toLowerCase()),q))!=null) return v;
+    if(sku&&(v=pecaSku(sku.toLowerCase(),q))!=null) return v*kitQtd(it);
     for(const r of regras){ if(r.t?(r.t.every(alts=>alts.some(w=>tt.includes(w)))&&!r.neg.some(w=>new RegExp('(^|[^a-z0-9])'+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).test(tt))):(sku&&r.re.test(sku))){ v=eff(r.k,q); if(v!=null) return v*kitQtd(it); } }
     return null;
   };
