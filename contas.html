@@ -337,6 +337,17 @@ function contaPedido(p,custoDe){
 const VERSAO='20261207215000';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
+// pega o login sem travar: se o navegador demorar (várias abas abertas), lê direto do login salvo
+async function tokenBJ(){
+  const doCache=()=>{try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^sb-.*-auth-token$/.test(k)){const v=JSON.parse(localStorage.getItem(k)||'null');const t=v&&(v.access_token||(v.currentSession&&v.currentSession.access_token));if(t)return t;}}}catch(_){ }return null;};
+  try{const r=await Promise.race([sb.auth.getSession(),new Promise(res=>setTimeout(()=>res(null),4000))]);const t=r&&r.data&&r.data.session&&r.data.session.access_token;if(t)return t;}catch(_){ }
+  const t=doCache(); if(t) return t; throw new Error('Sessão expirada. Atualize a página (F5) e entre de novo.');
+}
+async function postBJ(body){
+  const tk=await tokenBJ(); const ac=new AbortController(); const to=setTimeout(()=>ac.abort(),90000);
+  try{const r=await fetch(API,{method:'POST',signal:ac.signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+tk},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.erro||('Erro '+r.status));return j;}
+  catch(e){throw new Error(e.name==='AbortError'?'O servidor demorou demais. Tente de novo.':e.message);}finally{clearTimeout(to);}
+}
 
 // segue o tema claro/escuro do Blue Jay
 function tema(){ try{ const t=parent.document.documentElement.getAttribute('data-theme'); t?document.documentElement.setAttribute('data-theme',t):document.documentElement.removeAttribute('data-theme'); }catch(e){} }
@@ -495,7 +506,7 @@ function devolucoes(){
   let tmo; const ki=$('#dv-kw'); if(ki) ki.addEventListener('input',()=>{devKw=ki.value;clearTimeout(tmo);tmo=setTimeout(()=>{devolucoes();const n=$('#dv-kw');n.focus();n.setSelectionRange(n.value.length,n.value.length);},300);});
   out.querySelectorAll('.dv-ed').forEach(box=>box.querySelector('.dv-ok').addEventListener('click',async e=>{const b=e.target, id=box.dataset.id, etapa=box.querySelector('.dv-et').value, obs=box.querySelector('.dv-obs').value;
     b.disabled=true;b.textContent='…';
-    try{const {data:{session}}=await sb.auth.getSession();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify({acao:'salvar_devolucao',id,etapa,obs})});const j=await r.json();if(!r.ok)throw new Error(j.erro||'Erro');
+    try{const j=await postBJ({acao:'salvar_devolucao',id,etapa,obs});if(false)throw new Error(j.erro||'Erro');
       const d=(data.devolucoes||[]).find(x=>x.id===id); if(d){d.etapa=etapa||null;d.obs=obs;d.etapa_em=new Date().toISOString();}
       b.textContent='Salvo ✔';setTimeout(()=>{devolucoes();desenharBadges();},700);}catch(err){b.disabled=false;b.textContent='Salvar';alert(err.message);}}));
 }
@@ -615,7 +626,7 @@ function entregas(v,pend,peds){
   out.querySelectorAll('[data-rs]').forEach(el=>el.addEventListener('click',()=>{const k=el.dataset.rs,t=el.dataset.rt||null;rsSel=(rsSel&&rsSel.k===k&&rsSel.t===t)?null:{k,t};entregas(v,pend,peds);const e=$('#rssel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'});}));
   const rx=$('#rsx'); if(rx) rx.addEventListener('click',()=>{rsSel=null;entregas(v,pend,peds);});
   out.querySelectorAll('[data-rcb]').forEach(b=>b.addEventListener('click',async()=>{b.disabled=true;const id=b.dataset.rcb,rec=b.dataset.v==='1';
-    try{const {data:{session}}=await sb.auth.getSession();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify({acao:'pacote_recebido',pedido_id:id,recebido:rec})});const j=await r.json();if(!r.ok)throw new Error(j.erro||'Erro');
+    try{const j=await postBJ({acao:'pacote_recebido',pedido_id:id,recebido:rec});
       [dataAll&&dataAll.pedidos,dataAll&&dataAll.sp_pendentes,data.pedidos,data.sp_pendentes].forEach(l=>(l||[]).forEach(p=>{if(p.pedido_id===id||(p.pedidos||[]).some(x=>x.pedido_id===id)){p.envio_hist={...(p.envio_hist||{})};if(j.recebido_em)p.envio_hist.recebido_em=j.recebido_em;else delete p.envio_hist.recebido_em;}}));
       desenhar();}catch(e){b.disabled=false;b.textContent='Erro: '+e.message+' · tentar de novo';}}));
 }
@@ -868,7 +879,7 @@ function lucro(v,devs){
   on('#imp-on','change',async e=>{const liga=e.target.checked, novo={};ctsImp.forEach(c=>novo['imposto_ativo:'+c.id]=liga?1:0);Object.assign(dataAll.config,novo);data.config=dataAll.config;lucro(v);desenharBadges();
     try{await post({acao:'salvar_config',config:novo});}catch(_){ }});
   out.querySelectorAll('#lsub button').forEach(b=>b.addEventListener('click',()=>{subLuc=b.dataset.l;lucro(v);}));
-  const post=async(body)=>{const {data:{session}}=await sb.auth.getSession();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify(body)});const j=await r.json();if(!r.ok) throw new Error(j.erro||'Erro');return j;};
+  const post=postBJ;
   const guardar=(lista,rem)=>{const mapa=new Map((data.custos||[]).map(c=>[c.sku,c])), agora=new Date().toISOString(), toc=[...lista.map(c=>c.sku),...(rem||[])];
     if(corrigirPassado) data.custos_hist=(data.custos_hist||[]).filter(h=>!toc.includes(h.sku));
     else toc.forEach(k=>{const old=mapa.get(k), nv=lista.find(c=>c.sku===k);const nvv=nv?+String(nv.custo).replace(',','.'):undefined;
@@ -890,7 +901,10 @@ function lucro(v,devs){
   // aplicar em massa: custo por peça × kit de cada item, gravado no próprio produto
   on('#b-ap','click',async()=>{const c=num($('#b-c').value);if(c==null){$('#b-c').focus();$('#m-cst').textContent='Digite o custo por peça.';return;}
     const alvo=todos.filter(o=>selec.has(o.chave)); const linhas=alvo.map(o=>({sku:o.chave,custo:Math.round(c*kitQtd(o)*100)/100,descricao:(o.titulo||'').slice(0,200)}));
-    const b=$('#b-ap');b.disabled=true;try{await post({acao:'salvar_custos',corrigir_passado:corrigirPassado,custos:linhas});guardar(linhas);selec.clear();refaz(`Custo aplicado em ${linhas.length} produtos ✔`);}catch(e){$('#m-cst').textContent=e.message;b.disabled=false;}});
+    const b=$('#b-ap');b.disabled=true;b.textContent='Salvando…';$('#m-cst').textContent='Salvando '+linhas.length+' produtos…';
+    try{for(let i=0;i<linhas.length;i+=400){await post({acao:'salvar_custos',corrigir_passado:corrigirPassado,custos:linhas.slice(i,i+400)});if(linhas.length>400)$('#m-cst').textContent='Salvando… '+Math.min(i+400,linhas.length)+' de '+linhas.length;}
+      guardar(linhas);selec.clear();refaz(`Custo aplicado em ${linhas.length} produtos ✔`);}
+    catch(e){b.disabled=false;b.textContent='Aplicar custo aos selecionados';$('#m-cst').textContent='⚠ Não salvou: '+e.message;}});
   // salvar o filtro como regra para anúncios futuros
   on('#b-rg','click',async()=>{const c=num($('#b-c').value);if(c==null){$('#b-c').focus();$('#m-cst').textContent='Digite o custo por peça.';return;}
     const kw=semAcento(cf.kw).split(/[\s,]+/).filter(Boolean), ng=palavrasNeg(cf.neg);
