@@ -775,6 +775,10 @@
     border-radius:var(--radius-pill); cursor:pointer; white-space:nowrap;
   }
   .res-filter button.active{background:var(--blue); color:#fff;}
+  .status-filter select{font:600 12px 'Inter'; border:none; background:transparent; color:var(--ink-soft); padding:6px 10px; border-radius:var(--radius-pill); cursor:pointer; outline:none;}
+  .status-filter select option{background:#1b1d24; color:#fff;}
+  .status-filter.on{background:var(--blue); border-color:var(--blue);}
+  .status-filter.on select{color:#fff;}
 
   /* ---------- motivo / descrição ---------- */
   .cell-input.desc-input:disabled{opacity:.35; cursor:not-allowed; background:transparent;}
@@ -867,6 +871,7 @@
         <button type="button" data-v="Domix">Domix</button>
         <button type="button" data-v="Edien Store">Edien Store</button>
       </div>
+      <div class="res-filter status-filter"><select id="statusFilter" title="Filtrar por status da ocorrência"><option value="todos">Todos os status</option></select></div>
       <div class="search-wrap"><input type="text" id="searchBox" placeholder="Buscar pedido, status..."></div>
       <div class="head-actions">
         <button type="button" class="report-btn" id="reportBtn" disabled>📄 Baixar relatório (0)</button>
@@ -972,8 +977,9 @@ const MOTIVO_META = {
 const MOTIVO_ORDER = Object.keys(MOTIVO_META);
 let GRUPO = (function(){ try{ return localStorage.getItem('oc_grupo') || 'entrega'; }catch(e){ return 'entrega'; } })();
 const grupoDe = r => r.grupo || 'entrega';
-let canalFilter = 'todos', lojaFilter = 'todos';
-const noFiltro = r => grupoDe(r) === GRUPO && (canalFilter === 'todos' || r.canal === canalFilter) && (lojaFilter === 'todos' || r.loja === lojaFilter);
+let canalFilter = 'todos', lojaFilter = 'todos', statusFilter = 'todos';
+const noFiltroBase = r => grupoDe(r) === GRUPO && (canalFilter === 'todos' || r.canal === canalFilter) && (lojaFilter === 'todos' || r.loja === lojaFilter);
+const noFiltro = r => noFiltroBase(r) && (statusFilter === 'todos' || r.status === statusFilter);
 const DV = () => DATA.filter(noFiltro);
 
 // pacote voltou para o galpão? (manual, por quem recebe) — ligado ao "Recebi o pacote" da aba Contas
@@ -1568,7 +1574,22 @@ document.getElementById('granularityToggle').addEventListener('click', (e)=>{
 /* ============================================================
    INIT
    ============================================================ */
+// filtro de status (ex.: "Pedindo evidências" = casos ainda em aberto) — mostra a contagem de cada status
+function renderStatusFilter(){
+  const sel = document.getElementById('statusFilter'); if(!sel) return;
+  const base = DATA.filter(noFiltroBase), cont = {};
+  base.forEach(r => { cont[r.status] = (cont[r.status]||0) + 1; });
+  const opts = ['<option value="todos">Todos os status ('+base.length+')</option>'];
+  STATUS_ORDER.forEach(k => { if(cont[k] || k === statusFilter) opts.push('<option value="'+k+'">'+STATUS_META[k].label+' ('+(cont[k]||0)+')</option>'); });
+  sel.innerHTML = opts.join(''); sel.value = statusFilter;
+  sel.parentElement.classList.toggle('on', statusFilter !== 'todos');
+}
+document.getElementById('statusFilter').addEventListener('change', e => {
+  statusFilter = e.target.value; selectedUids.clear(); renderAll();
+});
+
 function renderAll(){
+  renderStatusFilter();
   renderKPIs();
   renderCharts();
   renderTable();
