@@ -775,6 +775,9 @@
     border-radius:var(--radius-pill); cursor:pointer; white-space:nowrap;
   }
   .res-filter button.active{background:var(--blue); color:#fff;}
+  .como-extra{display:flex;flex-direction:column;gap:4px;margin-top:5px;font-size:11px;color:var(--ink-soft)}
+  .como-extra label{display:flex;align-items:center;gap:4px;white-space:nowrap}
+  .como-extra .cell-input{padding:3px 6px;font-size:12px;min-width:0}
   .status-filter select{font:600 12px 'Inter'; border:none; background:transparent; color:var(--ink-soft); padding:6px 10px; border-radius:var(--radius-pill); cursor:pointer; outline:none;}
   .status-filter select option{background:#1b1d24; color:#fff;}
   .status-filter.on{background:var(--blue); border-color:var(--blue);}
@@ -883,9 +886,11 @@
       <span style="display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;margin-left:10px">
         <span style="color:var(--ink-soft)">Mudar selecionados:</span>
         <select id="massaCampo" class="cell-input" style="width:auto;min-width:130px">
-          <option value="resolucao">Resolução</option><option value="status">Status</option><option value="galpao">Chegou no galpão</option><option value="motivo">Motivo</option>
+          <option value="como">Como resolveu</option><option value="resolucao">Resolução</option><option value="status">Status</option><option value="galpao">Chegou no galpão</option><option value="motivo">Motivo</option>
         </select>
         <select id="massaValor" class="cell-input" style="width:auto;min-width:160px"></select>
+        <input type="date" id="massaData" class="cell-input" style="width:auto" title="Data em que foi resolvido (vazio = hoje)">
+        <input type="text" id="massaFatura" class="cell-input" style="width:170px" placeholder="fatura / abatimento">
         <button type="button" class="add-row-btn" id="massaAplicar" style="padding:6px 14px">Aplicar</button>
       </span>
       <a id="clearSelectionLink">Limpar seleção</a>
@@ -908,6 +913,7 @@
             <th data-key="canal">Canal <span class="arrow">↕</span></th>
             <th data-key="galpao">Chegou no galpão <span class="arrow">↕</span></th>
             <th data-key="resolucao">Resolução <span class="arrow">↕</span></th>
+            <th data-key="como" title="Quem arcou: decide se entra como ganho ou prejuízo no lucro, no mês em que foi resolvido">Como resolveu <span class="arrow">↕</span></th>
             <th style="width:34px;"></th>
           </tr>
         </thead>
@@ -989,6 +995,32 @@ const GALPAO_META = {
   "Não chegou": { label:"Não chegou",       bg:"#DA4453", fg:"#FFFFFF" },
 };
 const GALPAO_ORDER = Object.keys(GALPAO_META);
+// como o caso foi resolvido — decide se entra no lucro (aba Contas) como ganho ou prejuízo, na data em que foi resolvido
+const COMO_META = {
+  "—":                    { label:"— escolher —",          bg:"#2A2D36", fg:"#9AA3B2" },
+  "Transportadora pagou": { label:"🚚 Transportadora pagou", bg:"#2E9E5B", fg:"#FFFFFF" },
+  "Pacote voltou":        { label:"📦 Pacote voltou",        bg:"#2F5597", fg:"#FFFFFF" },
+  "Cliente desistiu":     { label:"✅ Cliente desistiu",     bg:"#17A2B8", fg:"#FFFFFF" },
+  "Arquei com prejuízo":  { label:"🔻 Arquei com prejuízo",  bg:"#DA4453", fg:"#FFFFFF" },
+};
+const COMO_ORDER = Object.keys(COMO_META);
+const hojeISO = () => { const d = new Date(Date.now() - 3*3600000); return d.toISOString().slice(0,10); };
+// aplica uma mudança de Resolução / Como resolveu mantendo tudo coerente (usado no chip e na mudança em massa)
+function aplicarResol(r, campo, valor, extra){
+  extra = extra || {};
+  if(campo === 'como'){
+    r.como = valor;
+    if(valor !== '—'){
+      r.resolucao = 'Resolvido'; r.resol_manual = true;
+      r.resolvido_em = extra.data || r.resolvido_em || hojeISO();
+      if(valor === 'Transportadora pagou'){ if(r.ressarcido == null) r.ressarcido = r.valor_total; if(extra.fatura) r.fatura_ref = extra.fatura; }
+    }
+  } else if(campo === 'resolucao'){
+    r.resolucao = valor; r.resol_manual = true;
+    if(valor === 'Resolvido'){ r.resolvido_em = extra.data || r.resolvido_em || hojeISO(); }
+    else { r.resolvido_em = null; r.como = '—'; }
+  }
+}
 
 const FIELD_META = {
   status:    { order: STATUS_ORDER, meta: STATUS_META },
@@ -997,6 +1029,7 @@ const FIELD_META = {
   loja:      { order: LOJA_ORDER,   meta: LOJA_META   },
   motivo:    { order: MOTIVO_ORDER, meta: MOTIVO_META },
   galpao:    { order: GALPAO_ORDER, meta: GALPAO_META },
+  como:      { order: COMO_ORDER,   meta: COMO_META   },
 };
 
 // working state (deep copy so edits don't mutate the source)
@@ -1007,6 +1040,7 @@ DATA.forEach(r=>{
   if(r.motivo===undefined) r.motivo = r.resolucao==='Não Resolvido' ? 'Não recebi' : 'Não recebi';
   if(r.motivo_descricao===undefined) r.motivo_descricao = '';
   if(!GALPAO_META[r.galpao]) r.galpao = '—';
+  if(!COMO_META[r.como]) r.como = '—';
   r._uid = uidCounter++;
 });
 let sortKey = null, sortDir = 1;
@@ -1057,9 +1091,9 @@ document.addEventListener('click', (e)=>{
   if(opt){
     const field = opt.dataset.field, row = +opt.dataset.row, key = opt.dataset.key;
     const antes = DATA[row][field];
-    DATA[row][field] = key;
+    if(field==='como' || field==='resolucao') aplicarResol(DATA[row], field, key);
+    else DATA[row][field] = key;
     if(field==='status') DATA[row].status_manual = true;
-    if(field==='resolucao') DATA[row].resol_manual = true;
     if(field==='galpao' && antes!==key) marcarGalpao(DATA[row], key);
     markRowEdited(DATA[row]._uid);
     renderAll();
@@ -1102,6 +1136,12 @@ document.getElementById('tbody').addEventListener('input', (e)=>{
     DATA[row].motivo_descricao = el.value; DATA[row].desc_manual = true;
   } else if(field==='data'){
     if(el.value) DATA[row].data = el.value;
+  } else if(field==='resolvido_em'){
+    DATA[row].resolvido_em = el.value || null;
+  } else if(field==='ressarcido'){
+    DATA[row].ressarcido = el.value === '' ? null : parseFloat(el.value);
+  } else if(field==='fatura_ref'){
+    DATA[row].fatura_ref = el.value;
   } else if(field==='frete' || field==='valor_produto'){
     DATA[row][field] = el.value === '' ? null : parseFloat(el.value);
     recomputeValorTotal(row);
@@ -1166,18 +1206,27 @@ document.getElementById('selectAllChk').addEventListener('change', (e)=>{
 // mudar em massa as linhas selecionadas
 function opcoesMassa(){
   const campo = document.getElementById('massaCampo').value, f = FIELD_META[campo];
-  document.getElementById('massaValor').innerHTML = f.order.map(k => `<option value="${k}">${f.meta[k].label}</option>`).join('');
+  document.getElementById('massaValor').innerHTML = f.order.filter(k => !(campo==='como' && k==='—')).map(k => `<option value="${k}">${f.meta[k].label}</option>`).join('');
+  extrasMassa();
 }
+function extrasMassa(){
+  const campo = document.getElementById('massaCampo').value, valor = document.getElementById('massaValor').value;
+  document.getElementById('massaData').style.display = (campo==='como' || (campo==='resolucao' && valor==='Resolvido')) ? '' : 'none';
+  document.getElementById('massaFatura').style.display = (campo==='como' && valor==='Transportadora pagou') ? '' : 'none';
+}
+document.getElementById('massaValor').addEventListener('change', extrasMassa);
 document.getElementById('massaCampo').addEventListener('change', opcoesMassa);
 opcoesMassa();
 document.getElementById('massaAplicar').addEventListener('click', ()=>{
   const campo = document.getElementById('massaCampo').value, valor = document.getElementById('massaValor').value;
+  const extra = { data: document.getElementById('massaData').value || null, fatura: document.getElementById('massaFatura').value.trim() || null };
   let n = 0;
   DATA.forEach(r => {
-    if(!selectedUids.has(r._uid) || r[campo] === valor) return;
+    if(!selectedUids.has(r._uid)) return;
+    if(campo === 'como' || campo === 'resolucao'){ aplicarResol(r, campo, valor, extra); n++; return; }
+    if(r[campo] === valor) return;
     const antes = r[campo]; r[campo] = valor; n++;
     if(campo === 'status') r.status_manual = true;
-    if(campo === 'resolucao') r.resol_manual = true;
     if(campo === 'galpao' && antes !== valor) marcarGalpao(r, valor);
   });
   selectedUids.clear();
@@ -1328,7 +1377,12 @@ function computeKPIs(){
   STATUS_ORDER.forEach(k=>counts[k]=0);
   DATA.forEach(r=>counts[r.status]=(counts[r.status]||0)+1);
   const topStatus = Object.entries(counts).sort((a,b)=>b[1]-a[1])[0];
-  return {n, resolved, notResolved, pct, total, openTotal, resolvedTotal, avg, maxRow, counts, topStatus};
+  const recuperado = DATA.filter(r=>r.resolucao==='Resolvido' && r.como==='Transportadora pagou').reduce((s,r)=>s+(+r.ressarcido||+r.valor_total||0),0);
+  const nRec = DATA.filter(r=>r.resolucao==='Resolvido' && r.como==='Transportadora pagou').length;
+  const prejuizo = DATA.filter(r=>r.resolucao==='Resolvido' && r.como==='Arquei com prejuízo').reduce((s,r)=>s+(+r.valor_total||0),0);
+  const nPrej = DATA.filter(r=>r.resolucao==='Resolvido' && r.como==='Arquei com prejuízo').length;
+  const semComo = DATA.filter(r=>r.resolucao==='Resolvido' && (!r.como || r.como==='—')).length;
+  return {n, resolved, notResolved, pct, total, openTotal, resolvedTotal, avg, maxRow, counts, topStatus, recuperado, nRec, prejuizo, nPrej, semComo};
 }
 
 function renderKPIs(){
@@ -1340,6 +1394,8 @@ function renderKPIs(){
     {cls:'c-blue',  icon:'🎯', label:'% de resolução', value:(k.pct*100).toFixed(1)+'%', sub:'Meta de referência: 80%'},
     {cls:'c-red',   icon:'💰', label:'Valor em aberto', value:fmtBRLplain(k.openTotal), small:true, sub:'Ocorrências ainda não resolvidas — frete + produto'},
     {cls:'c-green', icon:'✔️', label:'Valor já resolvido', value:fmtBRLplain(k.resolvedTotal), small:true, sub:'Ocorrências já resolvidas — frete + produto'},
+    {cls:'c-green', icon:'🚚', label:'Pago pela transportadora', value:fmtBRLplain(k.recuperado), small:true, sub:`${k.nRec} caso(s) · entra no lucro na data em que foi resolvido`},
+    {cls:'c-red',   icon:'🔻', label:'Prejuízo assumido', value:fmtBRLplain(k.prejuizo), small:true, sub:`${k.nPrej} caso(s)${k.semComo?` · <span class="warn">${k.semComo} resolvido(s) sem dizer como</span>`:''}`},
     {cls:'c-blue',  icon:'📊', label:'Ticket médio', value:fmtBRLplain(k.avg), small:true, sub:'Por ocorrência'},
     {cls:'c-orange',icon:'🔺', label:'Maior ocorrência', value:k.maxRow?fmtBRLplain(k.maxRow.valor_total):'—', small:true, sub:`Pedido <b>${!k.maxRow?'—':k.maxRow.codigo}</b>`},
     {cls:'c-purple',icon:'🏷️', label:'Status mais frequente', value:STATUS_META[k.topStatus[0]].label, small:true, sub:`Frequência: <b>${k.topStatus[1]}</b> ocorrências`},
@@ -1531,6 +1587,7 @@ function renderTable(){
       <td>${renderChip('canal', r.canal, r.__idx)}</td>
       <td>${renderChip('galpao', GALPAO_META[r.galpao]?r.galpao:'—', r.__idx)}${r.galpao_em?`<div style="font-size:10.5px;color:var(--ink-soft);margin-top:3px;white-space:nowrap">${r.galpao_por?String(r.galpao_por).split('@')[0]+' · ':''}${new Date(r.galpao_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div>`:''}</td>
       <td>${renderChip('resolucao', r.resolucao, r.__idx)}${r.auto?'<div style="font-size:10px;color:var(--ink-soft);margin-top:3px" title="Entrou sozinha, puxada da aba Contas ML / Shopee">↻ automática</div>':''}</td>
+      <td style="min-width:190px">${renderChip('como', COMO_META[r.como]?r.como:'—', r.__idx)}${r.resolucao==='Resolvido'?`<div class="como-extra"><label>em <input type="date" class="cell-input" data-field="resolvido_em" data-row="${r.__idx}" value="${r.resolvido_em||''}"></label>${r.como==='Transportadora pagou'?`<label>R$ <input type="number" step="0.01" class="cell-input num" data-field="ressarcido" data-row="${r.__idx}" value="${r.ressarcido==null?'':r.ressarcido}" placeholder="valor"></label><input type="text" class="cell-input" data-field="fatura_ref" data-row="${r.__idx}" value="${(r.fatura_ref||'').replace(/"/g,'&quot;')}" placeholder="fatura / abatimento">`:''}</div>`:''}</td>
       <td><button type="button" class="del-btn" data-row="${r.__idx}" title="Remover pedido">✕</button></td>
     </tr>`).join('');
   updateSelectionUI();
@@ -1748,7 +1805,8 @@ function tokenBJ(){
 }
 function marcarGalpao(r, valor){
   r.galpao_em = valor === '—' ? null : new Date().toISOString();
-  if(valor === 'Chegou' && !r.resol_manual) r.resolucao = 'Resolvido';
+  if(valor === 'Chegou' && !r.resol_manual){ r.resolucao = 'Resolvido'; r.resolvido_em = r.resolvido_em || hojeISO(); }
+  if(valor === 'Chegou' && (!r.como || r.como === '—')) r.como = 'Pacote voltou';
   if(!r.codigo || r.codigo === 'N/D' || valor === '—') return;
   tokenBJ().then(function(tk){
     if(!tk) return;
@@ -1790,6 +1848,8 @@ function sincronizarContas(){
         if(!r.codigo_rastreio || r.codigo_rastreio === 'N/D') set('codigo_rastreio', o.codigo_rastreio);
         if(!r.status_manual) set('status', o.status);
         if(!r.resol_manual) set('resolucao', o.resolucao);
+        if(r.resolucao === 'Resolvido' && !r.resolvido_em){ r.resolvido_em = hojeISO(); mexeu = true; }
+        if(o.recebido_em && (!r.como || r.como === '—')){ r.como = 'Pacote voltou'; mexeu = true; }
         if(r.auto && !r.desc_manual) set('motivo_descricao', o.motivo_descricao);
         if(r.valor_produto == null && o.valor_produto != null){ r.valor_produto = o.valor_produto; recomputeValorTotal(DATA.indexOf(r)); mexeu = true; }
         if(o.recebido_em && r.galpao !== 'Chegou'){ r.galpao = 'Chegou'; r.galpao_em = o.recebido_em; r.galpao_por = o.recebido_por; mexeu = true; }

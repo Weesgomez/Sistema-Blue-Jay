@@ -330,11 +330,28 @@ function aplicarConta(){
   const f=a=>conta==='todas'?(a||[]):(a||[]).filter(x=>!x.conta_id||x.conta_id===conta);
   data={...dataAll};
   ['pedidos','a_enviar_antigos','sp_pendentes','a_liberar','mensagens','reclamacoes','devolucoes','vendas_dev','anuncios'].forEach(k=>data[k]=f(dataAll[k]));
+  data.acertos=conta==='todas'?(dataAll.acertos||[]):(dataAll.acertos||[]).filter(a=>!a.p.conta_id||a.p.conta_id===conta);
   if(conta!=='todas') data.contas=(dataAll.contas||[]).filter(c=>c.id===conta);
   const box=$('#conta'), cs=dataAll.contas||[];
   box.hidden=cs.length<2;
   box.innerHTML=[['todas','Todas as contas'],...cs.map(c=>[c.id,c.apelido||c.id])].map(([k,t])=>`<button data-ct="${esc(k)}" class="${conta===k?'on':''}">${esc(t)}</button>`).join('');
   box.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{conta=b.dataset.ct;lim=100;aplicarConta();desenhar();}));
+}
+// Shopee: enquanto a Shopee não informa a renda exata, estima pela taxa de vendas iguais já confirmadas
+// (mesmo SKU e mesmo preço); se não houver, pela % média de taxa da conta. Entrega Direta: soma o frete médio que entra.
+function estSp(p){
+  const m=estSp._m||(estSp._m=(()=>{const ex=new Map(), ct=new Map(), fl=new Map();
+    ((dataAll&&dataAll.pedidos)||[]).filter(x=>x.marketplace==='shopee'&&x.repasse!=null&&x.taxa_venda!=null&&+x.total>0).forEach(x=>{
+      const it=x.itens||[]; if(it.length===1){const k=(it[0].sku||it[0].item_id)+'|'+(+it[0].preco||0).toFixed(2)+'|'+(+it[0].qtd||1); if(!ex.has(k)) ex.set(k,{t:+x.taxa_venda,d:+x.desconto_vendedor||0});}
+      const c=ct.get(x.conta_id)||{t:0,v:0}; c.t+=+x.taxa_venda; c.v+=+x.total; ct.set(x.conta_id,c);
+      if(ehED(x)){const f=fl.get(x.conta_id)||{s:0,n:0}; f.s+=+x.frete_flex||0; f.n++; fl.set(x.conta_id,f);} });
+    return {ex,ct,fl};})());
+  const tot=+p.total||0, it=p.itens||[];
+  let taxa=null, desc=0;
+  if(it.length===1){const e=m.ex.get((it[0].sku||it[0].item_id)+'|'+(+it[0].preco||0).toFixed(2)+'|'+(+it[0].qtd||1)); if(e){taxa=e.t; desc=e.d;}}
+  if(taxa==null){const c=m.ct.get(p.conta_id); taxa=c&&c.v?tot*c.t/c.v:tot*0.20;}
+  const f=m.fl.get(p.conta_id), flex=ehED(p)?(f&&f.n?f.s/f.n:8):0;
+  return Math.round((tot-taxa-desc+flex)*100)/100;
 }
 function contaPedido(p,custoDe){
   const cfg=data.config||{}, tot=+p.total||0;
@@ -342,7 +359,7 @@ function contaPedido(p,custoDe){
   const fFlex=ehFlexLike(p)?(+p.frete_flex||0):0;
   // Shopee: usa o valor exato que a Shopee paga ("Renda do pedido"), sem fazer conta
   const spRep=p.marketplace==='shopee'&&p.repasse!=null;
-  const esperado=spRep?+p.repasse:tot-(+p.taxa_venda||0)-(+p.frete||0)-(+p.desconto_vendedor||0)+fFlex;
+  const esperado=spRep?+p.repasse:p.marketplace==='shopee'?estSp(p):tot-(+p.taxa_venda||0)-(+p.frete||0)-(+p.desconto_vendedor||0)+fFlex;
   // o lucro usa o Total do detalhe da venda (o que o ML repassa). A conferência compara as tarifas e o frete
   // mostrados na venda com o que o ML lançou de fato no Faturamento; se cobrou a mais, aparece como divergência.
   const cf=conferir(p), receb=esperado, recebido=cf?esperado-cf.excesso:null;
@@ -350,7 +367,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=custoEntrega(p,cfg);
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.marketplace==='shopee'?p.repasse==null:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261207215000';
+const VERSAO='20261208194500';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 // pega o login sem travar: se o navegador demorar (várias abas abertas), lê direto do login salvo
@@ -393,7 +410,7 @@ async function carregar(){
     { const dv=new Map(); (j.devolucoes||[]).filter(d=>d.marketplace==='shopee'&&['ACCEPTED','REFUND_PAID'].includes(String(d.dev_status||d.reclamacao_status||'').toUpperCase())).forEach(d=>dv.set(d.pedido_id,d));
       const marca=l=>(l||[]).forEach(p=>{const d=dv.get(p.pedido_id);if(p.marketplace==='shopee'&&d&&p.status!=='cancelled'&&p.repasse!=null&&+p.repasse<=0.01){p.status='cancelled';p._reembolso=true;p.cancelado_em=p.cancelado_em||d.aberta_em||p.envio_entregue_em;p.cancel_codigo=p.cancel_codigo||'Devolução reembolsada';p.cancel_por=p.cancel_por||'buyer';}});
       marca(j.pedidos); marca(j.vendas_dev); }
-    j.pedidos=agrupar(j.pedidos); j.a_enviar_antigos=agrupar(j.a_enviar_antigos); j.a_liberar=agrupar(j.a_liberar);
+    j.pedidos=agrupar(j.pedidos); j.acertos=montarAcertos(j.acertos); ocResolvida._s=null; estSp._m=null; j.a_enviar_antigos=agrupar(j.a_enviar_antigos); j.a_liberar=agrupar(j.a_liberar);
     j.config=j.config||{}; dataAll=j; dataAll._de=de; dataAll._ate=ate; lim=100; aplicarConta(); desenhar();
   }catch(e){ out.innerHTML='<div class="msg err">Sem conexão com o servidor. Tente “Atualizar”.</div>'; }
 }
@@ -432,6 +449,24 @@ const devPorPedido=()=>{const m=new Map();(data.devolucoes||[]).forEach(d=>{if(d
 const saiuParaEntrega=p=>['delivered','not_delivered','shipped'].includes(p.envio_status)||!!(p.envio_hist&&p.envio_hist.date_shipped);
 // vendas canceladas/reembolsadas em que o produto chegou a sair: entram no lucro como perda
 function devolvidasDe(peds){const dm=devPorPedido();return peds.filter(p=>p.status==='cancelled'&&(saiuParaEntrega(p)||(p.pedidos||[p.pedido_id]).some(id=>dm.has(id))));}
+// ---------- acertos da aba Entrega Direta e Flex ----------
+// Quando a transportadora paga (abate na fatura) ou você assume o prejuízo, o valor entra no lucro
+// na DATA EM QUE FOI RESOLVIDO. A venda original continua no mês dela (só com embalagem/frete).
+function montarAcertos(l){return (l||[]).map(a=>{const g=agrupar(a.pedidos||[])[0];
+  const sp=a.canal==='Shopee'||(g&&g.marketplace==='shopee');
+  const base=g||{pedido_id:a.codigo,venda_id:a.codigo,ids:a.codigo,pedidos:[a.codigo],itens:[],marketplace:sp?'shopee':'ml',envio_tipo:sp?'Entrega Direta':'self_service',cobrancas:[]};
+  return {...a,p:{...base,data_venda:base.data_pedido||null,data_pedido:a.resolvido_em+'T12:00:00-03:00'}};});}
+const ocResolvida=p=>{const s=ocResolvida._s||(ocResolvida._s=new Set(((dataAll&&dataAll.oc_resolvidas)||[]).map(o=>String(o.codigo))));return String(p.ids||p.pedido_id).split(' ').some(id=>s.has(id));};
+function contaAcerto(a,custoDe){
+  const p=a.p; let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i,p.data_venda||p.data_pedido); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
+  if(!(p.itens||[]).length) falta=true;
+  const ress=a.como==='Transportadora pagou'?(+a.ressarcido||0):0;
+  // a peça não voltou: o custo dela sai aqui; o que a transportadora pagou entra aqui
+  return {acerto:a,dev:false,tot:0,receb:ress,esperado:ress,recebido:null,dif:0,cf:null,ml:0,mlNet:0,fFlex:0,cp,imp:0,emb:0,flex:0,lucro:ress-cp,falta,estimado:false,desc:0};
+}
+function acertoPill(a){const tp=a.como==='Transportadora pagou';
+  return `<span class="pill ${tp?'ok':'bad'}" title="Ocorrência de entrega resolvida em ${a.resolvido_em.split('-').reverse().join('/')}">${tp?'🚚 Transportadora pagou':'Prejuízo assumido'}</span><br><small class="sync">resolvido ${a.resolvido_em.split('-').reverse().join('/')}${a.fatura_ref?' · '+esc(a.fatura_ref):''}${a.p.data_venda?' · venda de '+dt(a.p.data_venda):''}</small>`;}
+const acertosLuc=cdf=>(data.acertos||[]).reduce((s,a)=>s+contaAcerto(a,cdf).lucro,0);
 // perda de uma venda devolvida: o que o ML não estornou + embalagem + Flex + a peça, se ela não voltou boa
 function contaDevolucao(p,custoDe){
   const cfg=data.config||{}, dm=devPorPedido(), d=(p.pedidos||[p.pedido_id]).map(id=>dm.get(id)).find(Boolean)||null;
@@ -440,7 +475,7 @@ function contaDevolucao(p,custoDe){
   const mlNet=Math.max(0,Math.round((ch-bo)*100)/100);
   let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i,p.data_pedido); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
   const perdeuPeca=d&&['defeito','nao_chegou','reclamado','prejuizo'].includes(d.etapa)&&faseDev(d,p).k!=='pago';
-  const prod=perdeuPeca?cp:0, emb=+cfg.custo_embalagem||0, flex=ehED(p)&&!p.envio_postado_em?0:custoEntrega(p,cfg);
+  const prod=perdeuPeca&&!ocResolvida(p)?cp:0, emb=+cfg.custo_embalagem||0, flex=ehED(p)&&!p.envio_postado_em?0:custoEntrega(p,cfg);
   // Flex entregue: o ML paga o bônus do envio mesmo com a venda devolvida (aparece como "Bônus por envio" na venda)
   const bFlex=p.envio_tipo==='self_service'&&p.envio_status==='delivered'?(+p.frete_flex||0):0;
   return {dev:true,d,tot:0,receb:bFlex-mlNet,esperado:bFlex-mlNet,recebido:null,dif:0,cf:null,ml:mlNet,mlNet,temCob,fFlex:bFlex,cp:prod,cpPeca:cp,imp:0,emb,flex,lucro:bFlex-(mlNet+prod+emb+flex),falta:perdeuPeca&&falta,estimado:false,desc:0};
@@ -566,7 +601,7 @@ function desenhar0(soBadges){
 
 function geral(peds,v){
   const fat=v.reduce((s,p)=>s+(+p.total||0),0), tx=v.reduce((s,p)=>s+(+p.taxa_venda||0),0), fr=v.reduce((s,p)=>s+(+p.frete||0),0);
-  const cdf=mapaCustos(), cs=v.map(p=>contaPedido(p,cdf)), rec=cs.reduce((s,c)=>s+c.receb,0), luc=cs.reduce((s,c)=>s+c.lucro,0)+devolvidasDe(peds).reduce((s,p)=>s+contaDevolucao(p,cdf).lucro,0), faltaC=cs.filter(c=>c.falta).length;
+  const cdf=mapaCustos(), cs=v.map(p=>contaPedido(p,cdf)), rec=cs.reduce((s,c)=>s+c.receb,0), luc=cs.reduce((s,c)=>s+c.lucro,0)+devolvidasDe(peds).reduce((s,p)=>s+contaDevolucao(p,cdf).lucro,0)+acertosLuc(cdf), faltaC=cs.filter(c=>c.falta).length;
   const liq=rec, canc=peds.length-v.length, un=v.reduce((s,p)=>s+(p.itens||[]).reduce((a,i)=>a+(+i.qtd||0),0),0);
   const semFrete=v.filter(p=>p.frete==null&&p.envio_tipo!=='self_service').length;
   out.innerHTML=`
@@ -740,11 +775,11 @@ function mcVendas(g){const l=g.lst.slice().sort((a,b)=>new Date(b.p.data_pedido)
   return `<tr class="mcdet"><td colspan="10" class="full"><div style="overflow-x:auto"><table class="tbl" style="margin:4px 0 8px"><thead><tr><th>Data</th><th>Venda</th><th>Envio</th><th class="r">Venda</th><th class="r">Recebido</th><th class="r">Custo</th><th class="r">Imposto</th><th class="r">Embal./Flex</th><th class="r">Lucro</th><th class="r">MC %</th></tr></thead><tbody>${l.map(({p,c})=>`<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td data-l="Venda" class="full"><a href="${urlVenda(p.venda_id||p.pedido_id)}" target="_blank" rel="noopener">${numVenda(p)}</a>${(p.itens||[]).length>1?` <span class="pill">+${(p.itens||[]).length-1} itens</span>`:''}</td><td data-l="Envio">${mpTag(p)}${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${brl(c.tot)}</td><td data-l="Recebido" class="r num">${brl(c.receb)}</td><td data-l="Custo" class="r num">${brl(c.cp)}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num">${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num">${c.dev&&!c.mlNet&&!c.cp?`<b style="color:var(--mute)" title="Devolvida: a peça volta para você. Só a embalagem foi gasta.">${brl(c.lucro)}</b><br><small class="sync">sem prejuízo</small>`:`<b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b>`}</td><td data-l="MC %" class="r num">${mcPill(c.tot?c.lucro/c.tot*100:0)}</td></tr>`).join('')}</tbody></table></div></td></tr>`;}
 function lucro(v,devs){
   if(devs===undefined) devs=lucro._devs||[]; else lucro._devs=devs;
-  const cdf=mapaCustos(), cfg=data.config||{}, cs=v.map(p=>({p,c:contaPedido(p,cdf)})).concat((devs||[]).map(p=>({p,c:contaDevolucao(p,cdf)}))).sort((a,b)=>new Date(b.p.data_pedido)-new Date(a.p.data_pedido));
+  const cdf=mapaCustos(), cfg=data.config||{}, cs=v.map(p=>({p,c:contaPedido(p,cdf)})).concat((devs||[]).map(p=>({p,c:contaDevolucao(p,cdf)}))).concat((data.acertos||[]).map(a=>({p:a.p,c:contaAcerto(a,cdf)}))).sort((a,b)=>new Date(b.p.data_pedido)-new Date(a.p.data_pedido));
   const S=f=>cs.reduce((s,x)=>s+x.c[f],0), fat=S('tot'), luc=S('lucro');
   const pkw=semAcento(pf.kw).split(/\s+/).filter(Boolean), png=palavrasNeg(pf.neg);
   const csF=cs.filter(({p,c})=>{const t=semAcento((p.itens||[]).map(i=>(i.titulo||'')+' '+(i.sku||'')).join(' ')+' '+(p.ids||p.pedido_id));
-    return pkw.every(w=>temPalavra(t,w))&&!png.some(w=>iniPalavra(t,w))&&(pf.so==='todos'||(pf.so==='dev'?c.dev:pf.so==='prej'?(c.lucro<0&&!(c.dev&&!c.mlNet&&!c.cp)):pf.so==='div'?c.dif<-0.1:c.falta));});
+    return pkw.every(w=>temPalavra(t,w))&&!png.some(w=>iniPalavra(t,w))&&(pf.so==='todos'||(pf.so==='dev'?(c.dev||c.acerto):pf.so==='prej'?(c.lucro<0&&!(c.dev&&!c.mlNet&&!c.cp)):pf.so==='div'?c.dif<-0.1:c.falta));});
   const FS=f=>csF.reduce((s,x)=>s+x.c[f],0);
   const exatos=new Map((data.custos||[]).filter(c=>!c.sku.includes('*')&&!/^titulo:/i.test(c.sku)).map(c=>[c.sku.toLowerCase(),+c.custo]));
   // vendidos no período, por produto
@@ -850,10 +885,10 @@ function lucro(v,devs){
       <div class="k"><span>Vendas filtradas</span><b class="num">${brl(FS('tot'))}</b><small>${int(csF.length)} pedidos · ${int(csF.reduce((a,x)=>a+(x.p.itens||[]).reduce((b,i)=>b+(+i.qtd||0),0),0))} peças</small></div>
       <div class="k"><span>Recebido</span><b class="num">${brl(FS('receb'))}</b><small>${FS('dif')<-0.1?`<span style="color:var(--bad)">${brl(-FS('dif'))} cobrados a mais no Faturamento</span>`:'Total do ML (repasse)'}</small></div>
       <div class="k"><span>Custo + imposto</span><b class="num">${brl(FS('cp')+FS('imp')+FS('emb')+FS('flex'))}</b><small>produtos, imposto, embalagem, Flex</small></div>
-      <div class="k ${FS('lucro')<0?'neg':'pos'}"><span>Lucro</span><b class="num">${brl(FS('lucro'))}</b><small>margem ${FS('tot')?(FS('lucro')/FS('tot')*100).toFixed(1):0}%${csF.some(x=>x.c.dev)?` · já desconta ${brl(-csF.filter(x=>x.c.dev).reduce((a,x)=>a+x.c.lucro,0))} de ${int(csF.filter(x=>x.c.dev).length)} devoluções`:''}</small></div>
+      <div class="k ${FS('lucro')<0?'neg':'pos'}"><span>Lucro</span><b class="num">${brl(FS('lucro'))}</b><small>margem ${FS('tot')?(FS('lucro')/FS('tot')*100).toFixed(1):0}%${csF.some(x=>x.c.dev)?` · já desconta ${brl(-csF.filter(x=>x.c.dev).reduce((a,x)=>a+x.c.lucro,0))} de ${int(csF.filter(x=>x.c.dev).length)} devoluções`:''}${csF.some(x=>x.c.acerto)?` · inclui ${brl(csF.filter(x=>x.c.acerto).reduce((a,x)=>a+x.c.lucro,0))} de ${int(csF.filter(x=>x.c.acerto).length)} acertos com a transportadora`:''}</small></div>
     </div>
     <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Data</th><th>Produto</th><th>Envio</th><th class="r">Venda</th><th class="r">Recebido</th><th class="r">Custo</th><th class="r">Imposto</th><th class="r">Embal./Flex</th><th class="r">Lucro</th><th class="r">MC %</th></tr></thead><tbody>
-    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}${(p.itens||[]).length>1?` <span class="pill">+${(p.itens||[]).length-1} itens</span>`:''}<small>${esc(i0.sku||'sem SKU')} · Venda ${numVenda(p)}</small></td><td data-l="Envio">${mpTag(p)}${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${c.dev?`<span class="pill bad" title="Venda devolvida/reembolsada: o valor da venda não entra; só a perda">Devolvida</span>${c.d?`<br><small class="sync">${esc(faseDev(c.d).t)}</small>`:''}`:brl(c.tot)}</td><td data-l="Recebido" class="r num" title="${esc(textoCob(p)||('Tarifa −'+brl(p.taxa_venda)+' · Frete −'+brl(p.frete)))}">${brl(c.receb)}${c.dev?(c.temCob?(c.mlNet?'<br><small class="sync">ML não estornou</small>':'<br><small class="sync">ML estornou tudo'+(c.fFlex?' · bônus Flex '+brl(c.fFlex):'')+'</small>'):(p.marketplace==='shopee'?'<br><small class="sync">Shopee reembolsou o comprador</small>':'<br><small class="sync">aguardando Faturamento</small>')):c.estimado?'<br><small class="sync">estimado</small>':c.dif<-0.1?`<br><small style="color:var(--bad)">Faturamento cobrou ${brl(-c.dif)} a mais</small>`:c.fFlex?`<br><small class="sync">inclui frete ${brl(c.fFlex)}</small>`:''}</td><td data-l="Custo" class="r num ecp-td" data-pid="${esc(p.pedido_id)}">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}${(p.itens||[]).length?`<br><button type="button" class="btn ecp" title="Corrigir o custo deste produto" style="min-height:26px;padding:2px 8px;font-size:12px;margin-top:4px">✎ editar</button>`:''}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?`style="color:var(--warn)" title="Embalagem ${brl(c.emb)} + ${ehED(p)?'Entrega Direta (transportadora)':'entrega Flex'} ${brl(c.flex)}"`:''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num">${c.dev&&!c.mlNet&&!c.cp?`<b style="color:var(--mute)" title="Devolvida: a peça volta para você. Só a embalagem foi gasta.">${brl(c.lucro)}</b><br><small class="sync">sem prejuízo</small>`:`<b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b>`}</td><td data-l="MC %" class="r num">${c.falta||c.dev?'—':mcPill(c.tot?c.lucro/c.tot*100:0)}</td></tr>`;}).join('')}
+    ${csF.slice(0,lucLim).map(({p,c})=>{const i0=(p.itens||[])[0]||{};return `<tr><td data-l="Data" class="num">${dt(p.data_pedido)}</td><td class="full prod">${qx(p)}${esc(i0.titulo||'—')}${(p.itens||[]).length>1?` <span class="pill">+${(p.itens||[]).length-1} itens</span>`:''}<small>${esc(i0.sku||'sem SKU')} · Venda ${numVenda(p)}</small></td><td data-l="Envio">${mpTag(p)}${esc(tipoNome(p.envio_tipo))}</td><td data-l="Venda" class="r num">${c.acerto?acertoPill(c.acerto):c.dev?`<span class="pill bad" title="Venda devolvida/reembolsada: o valor da venda não entra; só a perda">Devolvida</span>${c.d?`<br><small class="sync">${esc(faseDev(c.d).t)}</small>`:''}`:brl(c.tot)}</td><td data-l="Recebido" class="r num" title="${esc(textoCob(p)||('Tarifa −'+brl(p.taxa_venda)+' · Frete −'+brl(p.frete)))}">${brl(c.receb)}${c.acerto?(c.acerto.como==='Transportadora pagou'?'<br><small class="sync">pago pela transportadora</small>':'<br><small class="sync">ninguém pagou</small>'):c.dev?(c.temCob?(c.mlNet?'<br><small class="sync">ML não estornou</small>':'<br><small class="sync">ML estornou tudo'+(c.fFlex?' · bônus Flex '+brl(c.fFlex):'')+'</small>'):(p.marketplace==='shopee'?'<br><small class="sync">Shopee reembolsou o comprador</small>':'<br><small class="sync">aguardando Faturamento</small>')):c.estimado?'<br><small class="sync">estimado</small>':c.dif<-0.1?`<br><small style="color:var(--bad)">Faturamento cobrou ${brl(-c.dif)} a mais</small>`:c.fFlex?`<br><small class="sync">inclui frete ${brl(c.fFlex)}</small>`:''}</td><td data-l="Custo" class="r num ecp-td" data-pid="${esc(p.pedido_id)}">${c.falta?'<span class="pill warn">sem custo</span>':brl(c.cp)}${(p.itens||[]).length?`<br><button type="button" class="btn ecp" title="Corrigir o custo deste produto" style="min-height:26px;padding:2px 8px;font-size:12px;margin-top:4px">✎ editar</button>`:''}</td><td data-l="Imposto" class="r num">${brl(c.imp)}</td><td data-l="Embal./Flex" class="r num" ${c.flex?`style="color:var(--warn)" title="Embalagem ${brl(c.emb)} + ${ehED(p)?'Entrega Direta (transportadora)':'entrega Flex'} ${brl(c.flex)}"`:''}>${brl(c.emb+c.flex)}</td><td data-l="Lucro" class="r num">${c.dev&&!c.mlNet&&!c.cp?`<b style="color:var(--mute)" title="Devolvida: a peça volta para você. Só a embalagem foi gasta.">${brl(c.lucro)}</b><br><small class="sync">sem prejuízo</small>`:`<b style="color:${c.lucro<0?'var(--bad)':'var(--ok)'}">${brl(c.lucro)}</b>`}</td><td data-l="MC %" class="r num">${c.falta||c.dev||c.acerto?'—':mcPill(c.tot?c.lucro/c.tot*100:0)}</td></tr>`;}).join('')}
     ${csF.length?'':'<tr><td class="full empty" colspan="10">Nenhuma venda com esse filtro.</td></tr>'}</tbody></table></div>${csF.length>lucLim?`<button class="btn more" id="mais">Mostrar mais (${int(csF.length-lucLim)})</button>`:''}<p class="sync" style="margin-top:8px">* frete ainda não informado pelo ML.</p></div>`;
   // margem de contribuição: (repasse − custo − imposto − embalagem − Flex) ÷ valor da venda, por produto
   const mcKw=semAcento(mcf.kw).split(/\s+/).filter(Boolean);
