@@ -336,13 +336,15 @@ function contaPedido(p,custoDe){
   const cfg=data.config||{}, tot=+p.total||0;
   // Flex: o frete da entrega (pago pelo cliente ou bancado pelo ML) entra para você
   const fFlex=p.envio_tipo==='self_service'?(+p.frete_flex||0):0;
-  const esperado=tot-(+p.taxa_venda||0)-(+p.frete||0)-(+p.desconto_vendedor||0)+fFlex;
+  // Shopee: usa o valor exato que a Shopee paga ("Renda do pedido"), sem fazer conta
+  const spRep=p.marketplace==='shopee'&&p.repasse!=null;
+  const esperado=spRep?+p.repasse:tot-(+p.taxa_venda||0)-(+p.frete||0)-(+p.desconto_vendedor||0)+fFlex;
   // o lucro usa o Total do detalhe da venda (o que o ML repassa). A conferência compara as tarifas e o frete
   // mostrados na venda com o que o ML lançou de fato no Faturamento; se cobrou a mais, aparece como divergência.
   const cf=conferir(p), receb=esperado, recebido=cf?esperado-cf.excesso:null;
   let cp=0, falta=false; (p.itens||[]).forEach(i=>{const c=custoDe(i,p.data_pedido); if(c==null) falta=true; else cp+=c*(+i.qtd||0);});
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=p.envio_tipo==='self_service'?(+cfg.custo_flex||0):0;
-  return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
+  return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.marketplace==='shopee'?p.repasse==null:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
 const VERSAO='20261207215000';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
