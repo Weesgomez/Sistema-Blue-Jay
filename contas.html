@@ -219,7 +219,8 @@ function rastSp(p){
   if(h.logistics_status==='LOGISTICS_LOST') return 'perdido';
   if(h.date_returned) return 'voltou';
   if(canc) return h.date_voltando?'voltando':'cancCaminho';
-  if(h.date_voltando||p.envio_substatus==='TO_RETURN'&&!h.date_delivered) return 'voltando';
+  // TO_RETURN = comprador pediu devolução depois de receber (fica na aba Devoluções), não é falha de entrega
+  if(h.date_voltando&&!h.date_delivered) return 'voltando';
   if(h.date_delivered||p.envio_substatus==='COMPLETED'||p.envio_substatus==='TO_CONFIRM_RECEIVE'&&h.logistics_status==='LOGISTICS_DELIVERY_DONE') return 'entregue';
   if(h.tentativas||h.logistics_status==='LOGISTICS_DELIVERY_FAILED') return 'falha';
   if(!h.fonte) return p.envio_substatus==='TO_CONFIRM_RECEIVE'?'entregue':'semInfo';
