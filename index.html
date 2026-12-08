@@ -794,7 +794,7 @@
   <header>
     <div>
       <p class="eyebrow">Operações · Pós-venda</p>
-      <h1>Ocorrências de Entrega Direta e Flex</h1>
+      <h1 id="tituloGrupo">Ocorrências de Entrega Direta e Flex</h1>
       <div class="sub" id="subLine">
         <span><b>Período:</b> jun–ago / 2026</span>
       </div>
@@ -804,6 +804,11 @@
       <span class="pulse-live" id="saveStatus">carregando…</span>
     </div>
   </header>
+
+  <div class="seg-toggle" id="grupoToggle" style="margin:0 0 16px;display:inline-flex">
+    <button type="button" data-grupo="entrega" class="active">🚚 Entrega Direta e Flex (você e a transportadora)</button>
+    <button type="button" data-grupo="agencia">📦 Devoluções · Agência ML e Shopee Express</button>
+  </div>
 
   <section class="kpi-grid" id="kpiGrid"></section>
 
@@ -855,6 +860,14 @@
     </div>
     <div class="selection-bar" id="selectionBar" style="display:none;">
       <span><b id="selectionCount">0</b> selecionado(s)</span>
+      <span style="display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;margin-left:10px">
+        <span style="color:var(--ink-soft)">Mudar selecionados:</span>
+        <select id="massaCampo" class="cell-input" style="width:auto;min-width:130px">
+          <option value="resolucao">Resolução</option><option value="status">Status</option><option value="galpao">Chegou no galpão</option><option value="motivo">Motivo</option>
+        </select>
+        <select id="massaValor" class="cell-input" style="width:auto;min-width:160px"></select>
+        <button type="button" class="add-row-btn" id="massaAplicar" style="padding:6px 14px">Aplicar</button>
+      </span>
       <a id="clearSelectionLink">Limpar seleção</a>
     </div>
     <div class="table-scroll" id="tableScroll">
@@ -939,8 +952,12 @@ const LOJA_ORDER = Object.keys(LOJA_META);
 const MOTIVO_META = {
   "Não recebi":      { label:"Não recebi",      bg:"#4C7CDB", fg:"#FFFFFF" },
   "Chegou avariado": { label:"Chegou avariado",  bg:"#E2A03F", fg:"#3A2600" },
+  "Devolução":       { label:"Devolução",        bg:"#8E44AD", fg:"#FFFFFF" },
 };
 const MOTIVO_ORDER = Object.keys(MOTIVO_META);
+let GRUPO = (function(){ try{ return localStorage.getItem('oc_grupo') || 'entrega'; }catch(e){ return 'entrega'; } })();
+const grupoDe = r => r.grupo || 'entrega';
+const DV = () => DATA.filter(r => grupoDe(r) === GRUPO);
 
 // pacote voltou para o galpão? (manual, por quem recebe) — ligado ao "Recebi o pacote" da aba Contas
 const GALPAO_META = {
@@ -1123,6 +1140,40 @@ document.getElementById('selectAllChk').addEventListener('change', (e)=>{
   updateSelectionUI();
 });
 
+// mudar em massa as linhas selecionadas
+function opcoesMassa(){
+  const campo = document.getElementById('massaCampo').value, f = FIELD_META[campo];
+  document.getElementById('massaValor').innerHTML = f.order.map(k => `<option value="${k}">${f.meta[k].label}</option>`).join('');
+}
+document.getElementById('massaCampo').addEventListener('change', opcoesMassa);
+opcoesMassa();
+document.getElementById('massaAplicar').addEventListener('click', ()=>{
+  const campo = document.getElementById('massaCampo').value, valor = document.getElementById('massaValor').value;
+  let n = 0;
+  DATA.forEach(r => {
+    if(!selectedUids.has(r._uid) || r[campo] === valor) return;
+    const antes = r[campo]; r[campo] = valor; n++;
+    if(campo === 'status') r.status_manual = true;
+    if(campo === 'resolucao') r.resol_manual = true;
+    if(campo === 'galpao' && antes !== valor) marcarGalpao(r, valor);
+  });
+  selectedUids.clear();
+  renderAll(); scheduleSave();
+  setSaveStatus(n ? n + ' linha(s) alterada(s)' : 'nada para mudar');
+});
+
+// abas: Entrega Direta e Flex × Devoluções Agência / Shopee Express
+function aplicarGrupoUI(){
+  document.querySelectorAll('#grupoToggle button').forEach(b => b.classList.toggle('active', b.dataset.grupo === GRUPO));
+  document.getElementById('tituloGrupo').textContent = GRUPO === 'agencia' ? 'Devoluções de Agência (ML) e Shopee Express' : 'Ocorrências de Entrega Direta e Flex';
+}
+document.getElementById('grupoToggle').addEventListener('click', (e)=>{
+  const b = e.target.closest('button[data-grupo]'); if(!b) return;
+  GRUPO = b.dataset.grupo; try{ localStorage.setItem('oc_grupo', GRUPO); }catch(err){}
+  selectedUids.clear(); aplicarGrupoUI(); renderAll();
+});
+aplicarGrupoUI();
+
 document.getElementById('clearSelectionLink').addEventListener('click', ()=>{
   selectedUids.clear();
   renderTable();
@@ -1155,7 +1206,7 @@ document.getElementById('addRowBtn').addEventListener('click', ()=>{
   DATA.push({
     loja:'Blue Jay', loja_original:'', codigo:'N/D', codigo_rastreio:'N/D', status:'RESOLVIDO',
     motivo:'Não recebi', motivo_descricao:'', data:today, mes:'', canal:'Shopee', frete:7.5,
-    valor_produto:null, valor_total:null, resolucao:'Não Resolvido', galpao:'—', status_manual:true, resol_manual:true, _uid: uidCounter++
+    valor_produto:null, valor_total:null, resolucao:'Não Resolvido', galpao:'—', status_manual:true, resol_manual:true, grupo:GRUPO, frete: GRUPO==='agencia'?null:7.5, _uid: uidCounter++
   });
   renderAll();
   document.querySelector('.table-scroll').scrollTop = document.querySelector('.table-scroll').scrollHeight;
@@ -1239,6 +1290,7 @@ document.getElementById('reportBtn').addEventListener('click', buildSelectedRepo
    KPI CARDS
    ============================================================ */
 function computeKPIs(){
+  const DATA = DV();
   const n = DATA.length;
   const resolved = DATA.filter(r=>r.resolucao==='Resolvido').length;
   const notResolved = n - resolved;
@@ -1266,7 +1318,7 @@ function renderKPIs(){
     {cls:'c-red',   icon:'💰', label:'Valor em aberto', value:fmtBRLplain(k.openTotal), small:true, sub:'Ocorrências ainda não resolvidas — frete + produto'},
     {cls:'c-green', icon:'✔️', label:'Valor já resolvido', value:fmtBRLplain(k.resolvedTotal), small:true, sub:'Ocorrências já resolvidas — frete + produto'},
     {cls:'c-blue',  icon:'📊', label:'Ticket médio', value:fmtBRLplain(k.avg), small:true, sub:'Por ocorrência'},
-    {cls:'c-orange',icon:'🔺', label:'Maior ocorrência', value:fmtBRLplain(k.maxRow.valor_total), small:true, sub:`Pedido <b>${k.maxRow.codigo}</b>`},
+    {cls:'c-orange',icon:'🔺', label:'Maior ocorrência', value:k.maxRow?fmtBRLplain(k.maxRow.valor_total):'—', small:true, sub:`Pedido <b>${!k.maxRow?'—':k.maxRow.codigo}</b>`},
     {cls:'c-purple',icon:'🏷️', label:'Status mais frequente', value:STATUS_META[k.topStatus[0]].label, small:true, sub:`Frequência: <b>${k.topStatus[1]}</b> ocorrências`},
   ];
   document.getElementById('kpiGrid').innerHTML = cards.map(c=>`
@@ -1292,6 +1344,7 @@ function renderLegend(){
 }
 
 function renderSubline(){
+  const DATA = DV();
   document.getElementById('subLine').innerHTML = `
     <span><b>Lojas:</b> ${LOJA_ORDER.join(', ')}</span>
     <span class="dot"></span>
@@ -1320,6 +1373,7 @@ function weekKeyAndLabel(dateStr){
   return {key, label};
 }
 function renderCharts(){
+  const DATA = DV();
   const k = computeKPIs();
   const textColor = getCSSVar('--ink');
   const mutedColor = getCSSVar('--ink-soft');
@@ -1416,7 +1470,7 @@ function markRowEdited(uid){
 function renderTable(){
   const __cnt = {}; DATA.forEach(x=>{ const k=String(x.codigo||'').trim().toUpperCase(); if(k && k!=='N/D') __cnt[k]=(__cnt[k]||0)+1; });
   const q = document.getElementById('searchBox').value.trim().toLowerCase();
-  let rows = DATA.map((r,i)=>({...r, __idx:i}));
+  let rows = DATA.map((r,i)=>({...r, __idx:i})).filter(r => grupoDe(r) === GRUPO);
   if(resolutionFilter !== 'todos'){
     rows = rows.filter(r => r.resolucao === resolutionFilter);
   }
@@ -1674,9 +1728,10 @@ function sincronizarContas(){
           r = { rid: novoRid(), loja: o.loja, loja_original: '', codigo: o.codigo, codigo_rastreio: o.codigo_rastreio || 'N/D', status: o.status, motivo: o.motivo,
                 motivo_descricao: o.motivo_descricao || '', data: o.data, mes: o.data ? o.data.slice(5,7)+'/'+o.data.slice(0,4) : '', canal: o.canal,
                 frete: o.frete, valor_produto: o.valor_produto, valor_total: null, resolucao: o.resolucao, galpao: o.recebido_em ? 'Chegou' : '—',
-                galpao_em: o.recebido_em || null, galpao_por: o.recebido_por || null, auto: true, _uid: uidCounter++ };
+                galpao_em: o.recebido_em || null, galpao_por: o.recebido_por || null, auto: true, grupo: o.grupo || 'entrega', _uid: uidCounter++ };
           DATA.push(r); recomputeValorTotal(DATA.length - 1); novas++; mexeu = true; return;
         }
+        if(!r.grupo && o.grupo && o.grupo !== 'entrega'){ r.grupo = o.grupo; mexeu = true; }
         if(!r.codigo_rastreio || r.codigo_rastreio === 'N/D') set('codigo_rastreio', o.codigo_rastreio);
         if(!r.status_manual) set('status', o.status);
         if(!r.resol_manual) set('resolucao', o.resolucao);
