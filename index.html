@@ -1759,7 +1759,8 @@ function sincronizarContas(){
           DATA.push(r); recomputeValorTotal(DATA.length - 1); novas++; mexeu = true; return;
         }
         // automáticas mudam de aba se o caso mudar (ex.: virou devolução); as manuais ficam onde você pôs
-        if(r.auto ? (o.grupo && grupoDe(r) !== o.grupo) : (!r.grupo && o.grupo && o.grupo !== 'entrega')){ r.grupo = o.grupo; if(o.grupo === 'agencia') r.frete = null; mexeu = true; }
+        // a aba segue o pedido de verdade: devolução vai para Devoluções, pendência com a transportadora fica em Entrega
+        if(o.grupo && grupoDe(r) !== o.grupo){ r.grupo = o.grupo; if(o.grupo === 'agencia' && r.auto) r.frete = null; recomputeValorTotal(DATA.indexOf(r)); mexeu = true; }
         if(r.auto && !r.status_manual) set('motivo', o.motivo);
         // loja e canal vêm do pedido de verdade (corrige o que foi digitado errado)
         set('loja', o.loja); set('canal', o.canal);
