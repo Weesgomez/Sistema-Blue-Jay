@@ -811,7 +811,7 @@
 
   <div class="seg-toggle" id="grupoToggle" style="margin:0 0 16px;display:inline-flex">
     <button type="button" data-grupo="entrega" class="active">🚚 Entrega Direta e Flex (você e a transportadora)</button>
-    <button type="button" data-grupo="agencia">📦 Devoluções · Agência ML e Shopee Express</button>
+    <button type="button" data-grupo="agencia">📦 Devoluções (Shopee/Correios e ML) · Agência e Shopee Express</button>
   </div>
 
   <section class="kpi-grid" id="kpiGrid"></section>
@@ -1182,7 +1182,7 @@ document.getElementById('massaAplicar').addEventListener('click', ()=>{
 // abas: Entrega Direta e Flex × Devoluções Agência / Shopee Express
 function aplicarGrupoUI(){
   document.querySelectorAll('#grupoToggle button').forEach(b => b.classList.toggle('active', b.dataset.grupo === GRUPO));
-  document.getElementById('tituloGrupo').textContent = GRUPO === 'agencia' ? 'Devoluções de Agência (ML) e Shopee Express' : 'Ocorrências de Entrega Direta e Flex';
+  document.getElementById('tituloGrupo').textContent = GRUPO === 'agencia' ? 'Devoluções e ocorrências de Agência / Shopee Express' : 'Ocorrências de Entrega Direta e Flex';
 }
 document.getElementById('grupoToggle').addEventListener('click', (e)=>{
   const b = e.target.closest('button[data-grupo]'); if(!b) return;
@@ -1758,7 +1758,9 @@ function sincronizarContas(){
                 galpao_em: o.recebido_em || null, galpao_por: o.recebido_por || null, auto: true, grupo: o.grupo || 'entrega', _uid: uidCounter++ };
           DATA.push(r); recomputeValorTotal(DATA.length - 1); novas++; mexeu = true; return;
         }
-        if(!r.grupo && o.grupo && o.grupo !== 'entrega'){ r.grupo = o.grupo; mexeu = true; }
+        // automáticas mudam de aba se o caso mudar (ex.: virou devolução); as manuais ficam onde você pôs
+        if(r.auto ? (o.grupo && grupoDe(r) !== o.grupo) : (!r.grupo && o.grupo && o.grupo !== 'entrega')){ r.grupo = o.grupo; if(o.grupo === 'agencia') r.frete = null; mexeu = true; }
+        if(r.auto && !r.status_manual) set('motivo', o.motivo);
         if(!r.codigo_rastreio || r.codigo_rastreio === 'N/D') set('codigo_rastreio', o.codigo_rastreio);
         if(!r.status_manual) set('status', o.status);
         if(!r.resol_manual) set('resolucao', o.resolucao);
