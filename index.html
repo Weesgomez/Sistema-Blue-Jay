@@ -873,6 +873,7 @@
             <th data-key="valor_produto">Valor produto <span class="arrow">↕</span></th>
             <th data-key="valor_total">Valor total <span class="arrow">↕</span></th>
             <th data-key="canal">Canal <span class="arrow">↕</span></th>
+            <th data-key="galpao">Chegou no galpão <span class="arrow">↕</span></th>
             <th data-key="resolucao">Resolução <span class="arrow">↕</span></th>
             <th style="width:34px;"></th>
           </tr>
@@ -941,12 +942,21 @@ const MOTIVO_META = {
 };
 const MOTIVO_ORDER = Object.keys(MOTIVO_META);
 
+// pacote voltou para o galpão? (manual, por quem recebe) — ligado ao "Recebi o pacote" da aba Contas
+const GALPAO_META = {
+  "—":          { label:"—",                bg:"#3A3F4B", fg:"#CFD6E4" },
+  "Chegou":     { label:"Chegou no galpão", bg:"#2E9E5B", fg:"#FFFFFF" },
+  "Não chegou": { label:"Não chegou",       bg:"#DA4453", fg:"#FFFFFF" },
+};
+const GALPAO_ORDER = Object.keys(GALPAO_META);
+
 const FIELD_META = {
   status:    { order: STATUS_ORDER, meta: STATUS_META },
   resolucao: { order: RESOL_ORDER,  meta: RESOL_META  },
   canal:     { order: CANAL_ORDER,  meta: CANAL_META  },
   loja:      { order: LOJA_ORDER,   meta: LOJA_META   },
   motivo:    { order: MOTIVO_ORDER, meta: MOTIVO_META },
+  galpao:    { order: GALPAO_ORDER, meta: GALPAO_META },
 };
 
 // working state (deep copy so edits don't mutate the source)
@@ -956,6 +966,7 @@ DATA.forEach(r=>{
   if(r.codigo_rastreio===undefined || r.codigo_rastreio==='') r.codigo_rastreio='N/D';
   if(r.motivo===undefined) r.motivo = r.resolucao==='Não Resolvido' ? 'Não recebi' : 'Não recebi';
   if(r.motivo_descricao===undefined) r.motivo_descricao = '';
+  if(!GALPAO_META[r.galpao]) r.galpao = '—';
   r._uid = uidCounter++;
 });
 let sortKey = null, sortDir = 1;
@@ -1005,7 +1016,11 @@ document.addEventListener('click', (e)=>{
   const opt = e.target.closest('.chip-opt');
   if(opt){
     const field = opt.dataset.field, row = +opt.dataset.row, key = opt.dataset.key;
+    const antes = DATA[row][field];
     DATA[row][field] = key;
+    if(field==='status') DATA[row].status_manual = true;
+    if(field==='resolucao') DATA[row].resol_manual = true;
+    if(field==='galpao' && antes!==key) marcarGalpao(DATA[row], key);
     markRowEdited(DATA[row]._uid);
     renderAll();
     scheduleSave();
@@ -1015,7 +1030,8 @@ document.addEventListener('click', (e)=>{
   if(del){
     const row = +del.dataset.row;
     selectedUids.delete(DATA[row]._uid);
-    DATA.splice(row, 1);
+    const ex = DATA.splice(row, 1)[0];
+    if(ex){ ex.excluido = true; ex.excluido_em = new Date().toISOString(); EXCLUIDOS.push(ex); }
     renderAll();
     scheduleSave();
     return;
@@ -1043,7 +1059,7 @@ document.getElementById('tbody').addEventListener('input', (e)=>{
     DATA[row][field] = el.value.trim() === '' ? 'N/D' : el.value.trim();
     if(field==='codigo'){ const k=el.value.trim().toUpperCase(); el.classList.toggle('dup-err', !!k && DATA.some((x,i)=> i!==row && String(x.codigo||'').trim().toUpperCase()===k)); }
   } else if(field==='motivo_descricao'){
-    DATA[row].motivo_descricao = el.value;
+    DATA[row].motivo_descricao = el.value; DATA[row].desc_manual = true;
   } else if(field==='data'){
     if(el.value) DATA[row].data = el.value;
   } else if(field==='frete' || field==='valor_produto'){
@@ -1139,7 +1155,7 @@ document.getElementById('addRowBtn').addEventListener('click', ()=>{
   DATA.push({
     loja:'Blue Jay', loja_original:'', codigo:'N/D', codigo_rastreio:'N/D', status:'RESOLVIDO',
     motivo:'Não recebi', motivo_descricao:'', data:today, mes:'', canal:'Shopee', frete:7.5,
-    valor_produto:null, valor_total:null, resolucao:'Não Resolvido', _uid: uidCounter++
+    valor_produto:null, valor_total:null, resolucao:'Não Resolvido', galpao:'—', status_manual:true, resol_manual:true, _uid: uidCounter++
   });
   renderAll();
   document.querySelector('.table-scroll').scrollTop = document.querySelector('.table-scroll').scrollHeight;
@@ -1281,7 +1297,7 @@ function renderSubline(){
     <span class="dot"></span>
     <span><b>Canais:</b> ${CANAL_ORDER.join(', ')}</span>
     <span class="dot"></span>
-    <span><b>Período:</b> jun–ago / 2026</span>`;
+    <span><b>Período:</b> ${(function(){const ds=DATA.map(r=>r.data).filter(Boolean).sort();if(!ds.length)return '—';const f=d=>d.split('-').reverse().join('/');return f(ds[0])+' a '+f(ds[ds.length-1]);})()}</span>`;
 }
 
 /* ============================================================
@@ -1436,7 +1452,8 @@ function renderTable(){
             value="${r.valor_produto==null? '' : r.valor_produto}" placeholder="N/D"></td>
       <td class="cell-valor-total"><b>${fmtBRL(r.valor_total)}</b></td>
       <td>${renderChip('canal', r.canal, r.__idx)}</td>
-      <td>${renderChip('resolucao', r.resolucao, r.__idx)}</td>
+      <td>${renderChip('galpao', GALPAO_META[r.galpao]?r.galpao:'—', r.__idx)}${r.galpao_em?`<div style="font-size:10.5px;color:var(--ink-soft);margin-top:3px;white-space:nowrap">${r.galpao_por?String(r.galpao_por).split('@')[0]+' · ':''}${new Date(r.galpao_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div>`:''}</td>
+      <td>${renderChip('resolucao', r.resolucao, r.__idx)}${r.auto?'<div style="font-size:10px;color:var(--ink-soft);margin-top:3px" title="Entrou sozinha, puxada da aba Contas ML / Shopee">↻ automática</div>':''}</td>
       <td><button type="button" class="del-btn" data-row="${r.__idx}" title="Remover pedido">✕</button></td>
     </tr>`).join('');
   updateSelectionUI();
@@ -1495,6 +1512,14 @@ if(window.supabase && typeof window.supabase.createClient === 'function'){
 
 let saveTimer = null;
 let lastSavedSnapshot = null;
+// cada ocorrência é gravada separada (tabela entregas_ocorrencias): duas pessoas editando ao mesmo tempo não se apagam
+const OC_TABLE = 'entregas_ocorrencias';
+const MP_API = 'https://hanrfddtnqsveyxzqblx.supabase.co/functions/v1/mp-dados';
+let EXCLUIDOS = [];
+const SNAP = new Map();      // rid -> como estava salvo
+let modoLinhas = false;      // true = usando a tabela nova
+const serial = r => { const o = {...r}; delete o._uid; delete o.__idx; return JSON.stringify(o); };
+const novoRid = () => 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 function setSaveStatus(text, ok){
   const el = document.getElementById('saveStatus');
@@ -1513,14 +1538,21 @@ function scheduleSave(){
 
 function doSave(){
   if(!supabaseClient) return;
+  const todos = DATA.concat(EXCLUIDOS);
+  todos.forEach(r => { if(!r.rid) r.rid = novoRid(); });
+  const mudou = todos.filter(r => SNAP.get(r.rid) !== serial(r));
   const snapshot = JSON.stringify(DATA);
-  if(snapshot === lastSavedSnapshot){ setSaveStatus('salvo na nuvem'); return; }
-  const payload = JSON.parse(snapshot);
-  return supabaseClient.from(STATE_TABLE)
-    .upsert({ id: 1, data: payload, updated_at: new Date().toISOString() })
-    .then(function(res){
-      if(res.error) throw res.error;
-      return supabaseClient.from(HISTORY_TABLE).insert({ data: payload });
+  if(!mudou.length && snapshot === lastSavedSnapshot){ setSaveStatus('salvo na nuvem'); return; }
+  const agora = new Date().toISOString();
+  const linhas = mudou.map(r => { const o = JSON.parse(serial(r)); return { rid: r.rid, codigo: (r.codigo && r.codigo !== 'N/D') ? r.codigo : null, dados: o, atualizado_em: agora }; });
+  const p = (modoLinhas && linhas.length) ? supabaseClient.from(OC_TABLE).upsert(linhas, { onConflict: 'rid' }) : Promise.resolve({});
+  return p.then(function(res){
+      if(res && res.error) throw res.error;
+      mudou.forEach(r => SNAP.set(r.rid, serial(r)));
+      // cópia de segurança no formato antigo + histórico
+      const payload = JSON.parse(snapshot);
+      return supabaseClient.from(STATE_TABLE).upsert({ id: 1, data: payload, updated_at: agora })
+        .then(function(r2){ if(r2.error) throw r2.error; return supabaseClient.from(HISTORY_TABLE).insert({ data: payload }); });
     })
     .then(function(res){
       if(res && res.error) throw res.error;
@@ -1533,6 +1565,27 @@ function doSave(){
     });
 }
 
+function aplicarLinhas(rows){
+  const vivos = [], excl = [];
+  rows.forEach(function(x){ const r = Object.assign({}, x.dados, { rid: x.rid }); if(!GALPAO_META[r.galpao]) r.galpao = '—'; (r.excluido ? excl : vivos).push(r); SNAP.set(x.rid, serial(r)); });
+  vivos.sort(function(a,b){ return String(a.data||'').localeCompare(String(b.data||'')) || ((a._uid||0) - (b._uid||0)); });
+  uidCounter = 0; vivos.forEach(function(r){ r._uid = uidCounter++; });
+  DATA = vivos; EXCLUIDOS = excl;
+  lastSavedSnapshot = JSON.stringify(DATA);
+}
+
+function lerTudo(){
+  const all = [];
+  const pg = function(de){
+    return supabaseClient.from(OC_TABLE).select('rid,dados,atualizado_em').order('rid').range(de, de + 999).then(function(res){
+      if(res.error) throw res.error;
+      all.push.apply(all, res.data || []);
+      return (res.data || []).length === 1000 ? pg(de + 1000) : all;
+    });
+  };
+  return pg(0);
+}
+
 function loadFromCloudThenRender(){
   if(!supabaseClient){
     renderAll();
@@ -1540,18 +1593,19 @@ function loadFromCloudThenRender(){
     return;
   }
   setSaveStatus('carregando…');
-  supabaseClient.from(STATE_TABLE).select('data').eq('id', 1).maybeSingle()
-    .then(function(res){
-      if(res.error) throw res.error;
-      const row = res.data;
-      if(row && row.data && Array.isArray(row.data) && row.data.length){
-        DATA = row.data;
-        uidCounter = DATA.reduce(function(max, r){ return Math.max(max, (r._uid||0)+1); }, 0);
-        lastSavedSnapshot = JSON.stringify(DATA);
-      } else {
-        // primeira vez: ainda não existe nada salvo — manda os dados atuais como semente inicial
-        return doSave();
-      }
+  lerTudo()
+    .then(function(rows){
+      if(rows.length){ modoLinhas = true; aplicarLinhas(rows); return; }
+      // tabela nova ainda vazia: usa a lista antiga
+      return supabaseClient.from(STATE_TABLE).select('data').eq('id', 1).maybeSingle().then(function(res){
+        if(res.error) throw res.error;
+        const row = res.data;
+        if(row && row.data && Array.isArray(row.data) && row.data.length){
+          DATA = row.data;
+          uidCounter = DATA.reduce(function(max, r){ return Math.max(max, (r._uid||0)+1); }, 0);
+          lastSavedSnapshot = JSON.stringify(DATA);
+        }
+      });
     })
     .catch(function(err){
       console.warn('Não foi possível carregar da nuvem, mantendo dados locais.', err);
@@ -1559,8 +1613,86 @@ function loadFromCloudThenRender(){
     .then(function(){
       renderAll();
       setSaveStatus('sincronizado');
+      sincronizarContas();
     });
 }
+
+// traz mudanças feitas por outras pessoas (sem mexer no que você está editando agora)
+function puxarOutros(){
+  if(!modoLinhas || document.activeElement && document.activeElement.closest && document.activeElement.closest('#tbody')) return;
+  lerTudo().then(function(rows){
+    let mudou = false;
+    rows.forEach(function(x){
+      const r = Object.assign({}, x.dados, { rid: x.rid }); const s = serial(r);
+      if(SNAP.get(x.rid) === s) return;
+      const i = DATA.findIndex(function(d){ return d.rid === x.rid; });
+      const local = i >= 0 ? DATA[i] : EXCLUIDOS.find(function(d){ return d.rid === x.rid; });
+      if(local && SNAP.get(x.rid) !== serial(local)) return; // você mexeu e ainda não salvou: fica o seu
+      SNAP.set(x.rid, s); mudou = true;
+      if(!GALPAO_META[r.galpao]) r.galpao = '—';
+      if(r.excluido){ if(i >= 0) DATA.splice(i, 1); EXCLUIDOS = EXCLUIDOS.filter(function(d){ return d.rid !== x.rid; }).concat([r]); return; }
+      if(i >= 0){ r._uid = DATA[i]._uid; DATA[i] = r; } else { r._uid = uidCounter++; DATA.push(r); }
+    });
+    if(mudou){ lastSavedSnapshot = JSON.stringify(DATA); renderAll(); }
+  }).catch(function(){});
+}
+
+// ---------- ligação com a aba Contas ML / Shopee ----------
+function tokenBJ(){
+  const cache = function(){ try{ for(let i=0;i<localStorage.length;i++){ const k = localStorage.key(i); if(/^sb-rvmbsqrmrkhegdophfpu-auth-token$/.test(k)){ const v = JSON.parse(localStorage.getItem(k)||'null'); const t = v && (v.access_token || (v.currentSession && v.currentSession.access_token)); if(t) return t; } } }catch(e){} return null; };
+  return Promise.race([supabaseClient.auth.getSession(), new Promise(function(res){ setTimeout(function(){ res(null); }, 4000); })])
+    .then(function(r){ return (r && r.data && r.data.session && r.data.session.access_token) || cache(); })
+    .catch(function(){ return cache(); });
+}
+function marcarGalpao(r, valor){
+  r.galpao_em = valor === '—' ? null : new Date().toISOString();
+  if(valor === 'Chegou' && !r.resol_manual) r.resolucao = 'Resolvido';
+  if(!r.codigo || r.codigo === 'N/D' || valor === '—') return;
+  tokenBJ().then(function(tk){
+    if(!tk) return;
+    return fetch(MP_API, { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:'Bearer '+tk }, body: JSON.stringify({ acao:'pacote_recebido', pedido_id: r.codigo, recebido: valor === 'Chegou' }) })
+      .then(function(x){ return x.json().catch(function(){ return {}; }); })
+      .then(function(j){ if(j && j.recebido_por){ r.galpao_por = j.recebido_por; renderTable(); scheduleSave(); } });
+  }).catch(function(){});
+}
+let ultimaSync = null;
+function sincronizarContas(){
+  if(!supabaseClient) return;
+  tokenBJ().then(function(tk){
+    if(!tk) return;
+    return fetch(MP_API + '?acao=ocorrencias', { headers:{ Authorization:'Bearer '+tk } }).then(function(x){ return x.json(); }).then(function(j){
+      if(!j || !j.ok) return;
+      const porCod = new Map();
+      DATA.concat(EXCLUIDOS).forEach(function(r){ const k = String(r.codigo||'').trim().toUpperCase(); if(k && k !== 'N/D') porCod.set(k, r); });
+      let novas = 0, mexeu = false;
+      j.ocorrencias.forEach(function(o){
+        const k = String(o.codigo||'').toUpperCase(); let r = porCod.get(k);
+        if(!r){ (o.ids||[]).some(function(id){ r = porCod.get(String(id).toUpperCase()); return !!r; }); }
+        if(r && r.excluido) return;
+        const set = function(c, v){ if(v != null && v !== '' && r[c] !== v){ r[c] = v; mexeu = true; } };
+        if(!r){
+          r = { rid: novoRid(), loja: o.loja, loja_original: '', codigo: o.codigo, codigo_rastreio: o.codigo_rastreio || 'N/D', status: o.status, motivo: o.motivo,
+                motivo_descricao: o.motivo_descricao || '', data: o.data, mes: o.data ? o.data.slice(5,7)+'/'+o.data.slice(0,4) : '', canal: o.canal,
+                frete: o.frete, valor_produto: o.valor_produto, valor_total: null, resolucao: o.resolucao, galpao: o.recebido_em ? 'Chegou' : '—',
+                galpao_em: o.recebido_em || null, galpao_por: o.recebido_por || null, auto: true, _uid: uidCounter++ };
+          DATA.push(r); recomputeValorTotal(DATA.length - 1); novas++; mexeu = true; return;
+        }
+        if(!r.codigo_rastreio || r.codigo_rastreio === 'N/D') set('codigo_rastreio', o.codigo_rastreio);
+        if(!r.status_manual) set('status', o.status);
+        if(!r.resol_manual) set('resolucao', o.resolucao);
+        if(r.auto && !r.desc_manual) set('motivo_descricao', o.motivo_descricao);
+        if(r.valor_produto == null && o.valor_produto != null){ r.valor_produto = o.valor_produto; recomputeValorTotal(DATA.indexOf(r)); mexeu = true; }
+        if(o.recebido_em && r.galpao !== 'Chegou'){ r.galpao = 'Chegou'; r.galpao_em = o.recebido_em; r.galpao_por = o.recebido_por; mexeu = true; }
+      });
+      ultimaSync = new Date();
+      if(mexeu){ renderAll(); scheduleSave(); }
+      const el = document.getElementById('saveStatus');
+      if(el && novas) el.title = novas + ' ocorrência(s) nova(s) puxada(s) da aba Contas em ' + ultimaSync.toLocaleTimeString('pt-BR');
+    });
+  }).catch(function(e){ console.warn('Ligação com a aba Contas falhou', e); });
+}
+setInterval(puxarOutros, 60000);
+setInterval(sincronizarContas, 10 * 60000);
 
 loadFromCloudThenRender();
 
