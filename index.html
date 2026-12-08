@@ -1136,7 +1136,7 @@ document.getElementById('tbody').addEventListener('change', (e)=>{
     el.dataset.prev = prev;
     renderKPIs(); renderCharts(); scheduleSave();
     setTimeout(()=>el.classList.remove('dup-err'), 4000);
-  } else { el.classList.remove('dup-err'); }
+  } else { el.classList.remove('dup-err'); clearTimeout(window.__syncCod); window.__syncCod = setTimeout(sincronizarContas, 1500); }
 });
 // ---------- Seleção de linhas (checkbox por linha + selecionar todas) ----------
 document.getElementById('tbody').addEventListener('change', (e)=>{
@@ -1761,6 +1761,9 @@ function sincronizarContas(){
         // automáticas mudam de aba se o caso mudar (ex.: virou devolução); as manuais ficam onde você pôs
         if(r.auto ? (o.grupo && grupoDe(r) !== o.grupo) : (!r.grupo && o.grupo && o.grupo !== 'entrega')){ r.grupo = o.grupo; if(o.grupo === 'agencia') r.frete = null; mexeu = true; }
         if(r.auto && !r.status_manual) set('motivo', o.motivo);
+        // loja e canal vêm do pedido de verdade (corrige o que foi digitado errado)
+        set('loja', o.loja); set('canal', o.canal);
+        if(r.frete == null && o.frete != null){ r.frete = o.frete; recomputeValorTotal(DATA.indexOf(r)); mexeu = true; }
         if(!r.codigo_rastreio || r.codigo_rastreio === 'N/D') set('codigo_rastreio', o.codigo_rastreio);
         if(!r.status_manual) set('status', o.status);
         if(!r.resol_manual) set('resolucao', o.resolucao);
