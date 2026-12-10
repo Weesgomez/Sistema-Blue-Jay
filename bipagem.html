@@ -279,12 +279,16 @@ th{background:var(--soft)}
       <div class="drop" id="eDrop">ou arraste os PDFs para cá</div>
       <div class="msg" id="eMsg"></div>
     </section>
+    <div style="margin:18px 0 0"><label class="f" for="eBusca">Buscar etiqueta (em todos os dias)</label><input type="search" id="eBusca" placeholder="Nº do pedido, código de rastreio, NF ou nome/usuário do cliente" autocomplete="off"></div>
+    <div id="eBuscaRes"></div>
+    <div id="eLista">
     <div class="row" style="margin:18px 0 10px">
       <div><label class="f" for="eDia">Lidas no dia</label><input type="date" id="eDia"></div>
       <div><label class="f" for="eFiltro">Mostrar</label><select id="eFiltro"><option value="falta">Ainda não saíram</option><option value="todas">Todas</option></select></div>
     </div>
     <div class="hint" id="eResumo"></div>
     <div id="eTbl"></div>
+    </div>
   </div>
 
   <!-- COMPUTADORES -->
@@ -630,6 +634,27 @@ async function prazosDoDia(d){
   box.innerHTML='<div class="card" style="padding:12px 14px"><b>Prazos de despacho do dia</b>'+Object.keys(g).sort().map(h=>{const x=g[h],f=x.t-x.s;
     return '<div style="margin-top:8px"><b>até '+esc(h)+'</b>: '+x.t+' etiquetas · '+x.s+' já saíram · '+(f?'<b style="color:var(--warn)">faltam '+f+'</b>':'<b style="color:var(--ok,#22c55e)">todas saíram</b>')+
     (f?'<div class="hint" style="margin:2px 0 0">'+Object.entries(x.v).sort((a,b)=>b[1]-a[1]).map(([v,n])=>esc(v)+': '+n).join(' · ')+'</div>':'')+'</div>'}).join('')+'</div>';
+}
+/* busca de etiqueta por pedido / código / NF / cliente, em todos os dias */
+let eBuscaT=null,eBuscaN=0;
+$('#eBusca').addEventListener('input',()=>{clearTimeout(eBuscaT);eBuscaT=setTimeout(buscarEtiq,350)});
+async function buscarEtiq(){
+  const q=$('#eBusca').value.trim(),box=$('#eBuscaRes'),n=++eBuscaN;
+  if(!q){box.innerHTML='';$('#eLista').hidden=false;return}
+  $('#eLista').hidden=true;
+  if(q.length<3){box.innerHTML='<div class="hint">Digite pelo menos 3 letras ou números.</div>';return}
+  box.innerHTML='<div class="hint">Buscando…</div>';
+  await carregarApelidos();
+  const {data,error}=await sb.rpc('buscar_etiquetas',{termo:q});
+  if(n!==eBuscaN)return;
+  if(error){box.innerHTML='<div class="empty">Erro na busca: '+esc(error.message)+'</div>';return}
+  const r=data||[];
+  if(!r.length){box.innerHTML='<div class="empty" style="margin-top:10px"><b style="color:var(--warn)">Não encontrado.</b> Nenhuma etiqueta com “'+esc(q)+'” foi baixada em nenhum computador nem bipada na saída.</div>';return}
+  const baix=r.filter(x=>x.tipo==='etiqueta').length;
+  box.innerHTML='<div class="hint" style="margin-top:10px">'+r.length+(r.length>=60?'+':'')+' resultado(s) · '+baix+' baixada(s) nos computadores'+(r.length-baix?' · '+(r.length-baix)+' bipada(s) sem etiqueta baixada':'')+'</div>'+
+    '<div class="scroll"><table class="stack"><thead><tr><th>Lida em</th><th>Código</th><th>Plataforma</th><th>Vendedor</th><th>Pedido</th><th>Cliente</th><th>NF</th><th>Situação</th><th>Veio de</th></tr></thead><tbody>'+
+    r.map(x=>'<tr><td class="num">'+(x.lida_em?esc(dataHora(x.lida_em)):'<b style="color:var(--warn)">Não baixada</b>')+'</td><td class="code">'+esc(x.codigo)+(x.codigo_alt?'<div class="hint" style="margin:2px 0 0">'+esc(x.codigo_alt)+'</div>':'')+'</td><td>'+tag(x.plataforma,x.modalidade)+'</td><td>'+esc(x.vendedor||'—')+'</td><td>'+esc(x.pedido||'')+'</td><td>'+esc(x.comprador||'—')+'</td><td class="num">'+esc(x.nf||'')+'</td><td>'+(x.saiu_em?'Saiu '+esc(dataHora(x.saiu_em))+(x.operador_nome?'<div class="hint" style="margin:2px 0 0">'+esc(x.operador_nome)+'</div>':''):'<b style="color:var(--warn)">Não saiu</b>')+'</td><td>'+(x.pc?esc(nomePc(x.pc)):'—')+(x.vezes>1?'<div class="hint" style="margin:2px 0 0;color:var(--warn)">Baixada '+x.vezes+'x</div>':'')+'</td></tr>').join('')+
+    '</tbody></table></div>';
 }
 $('#eDia').addEventListener('change',carregarEtiq);$('#eFiltro').addEventListener('change',carregarEtiq);
 
