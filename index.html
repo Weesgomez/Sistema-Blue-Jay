@@ -6648,9 +6648,8 @@ updateFloatingScrollbar();
       } else if(view === 'estoque'){
         viewEstoque.style.display = 'block';
         if(!estIframeLoaded){
-          var estSrcEl = document.getElementById('estoque-source');
-          var estRaw = (estSrcEl.textContent || '').replace(/<\\\/script/gi, '</script');
-          estIframe.srcdoc = estRaw;
+          // estoque das peças lisas (saída automática pelas vendas) — arquivo próprio, igual Contas e Bipagem
+          estIframe.src = 'estoque.html?v=' + Date.now();
           estIframeLoaded = true;
         }
       } else if(view === 'ficha'){

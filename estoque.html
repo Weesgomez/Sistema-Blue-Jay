@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Estoque · Peças lisas</title>
+<style>
+/* Estoque das peças lisas: grade tipo × cor × tamanho. Entrada por lote, saída automática pelas vendas. */
+:root{color-scheme:dark;--bg:#08090c;--p:#131519;--p2:#191c22;--p3:#1f232b;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.14);
+--ink:#eef1f7;--soft:#9aa2b1;--mute:#666e7d;--ac:#3b82f6;--ac2:#22d3ee;--acbg:rgba(59,130,246,.14);
+--ok:#22c55e;--okbg:rgba(34,197,94,.13);--bad:#f43f5e;--badbg:rgba(244,63,94,.13);--warn:#f59e0b;--warnbg:rgba(245,158,11,.14);
+--font:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+:root[data-theme=light]{color-scheme:light;--bg:#EEF1F8;--p:#fff;--p2:#f5f7fb;--p3:#eceff6;--line:rgba(15,23,42,.08);--line2:rgba(15,23,42,.16);
+--ink:#0f172a;--soft:#475569;--mute:#94a3b8;--acbg:rgba(59,130,246,.10)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font);overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+.wrap{max-width:1240px;margin:0 auto;padding:18px clamp(12px,3vw,28px) 60px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.top{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.top h1{font-size:22px;margin:0;line-height:1.2}
+.top p{margin:2px 0 0;color:var(--soft);font-size:13px}
+.btn{border:1px solid var(--line2);background:var(--p);border-radius:10px;padding:8px 14px;cursor:pointer;min-height:40px}
+.btn:hover{border-color:var(--ac)}
+.btn.pri{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:700}
+.btn.sm{min-height:32px;padding:4px 10px;font-size:13px}
+.btn:disabled{opacity:.5;cursor:default}
+.btn:focus-visible,.tab:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:6px 0 18px;overflow-x:auto}
+.tab{flex:none;border:0;background:none;padding:11px 14px;color:var(--soft);cursor:pointer;white-space:nowrap;border-bottom:2px solid transparent;min-height:44px}
+.tab.on{color:var(--ink);border-color:var(--ac)}
+.badge{display:inline-block;min-width:20px;padding:0 6px;margin-left:6px;border-radius:99px;background:var(--bad);color:#fff;font-size:12px;font-weight:700;text-align:center}
+.badge.z{background:var(--p3);color:var(--soft)}
+.msg{padding:40px 20px;text-align:center;color:var(--soft)}
+.msg.err{color:var(--bad)}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+@media(max-width:900px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.k{background:var(--p);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.k span{display:block;color:var(--soft);font-size:13px}
+.k b{display:block;font-size:clamp(20px,2.6vw,28px);line-height:1.2;margin-top:4px}
+.k small{color:var(--mute);font-size:12px}
+.k.bad b{color:var(--bad)}.k.warn b{color:var(--warn)}
+.panel{background:var(--p);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.panel h2{font-size:16px;margin:0 0 12px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.panel h2 small{color:var(--mute);font-weight:400;font-size:13px}
+.note{font-size:13px;color:var(--soft);background:var(--p2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 14px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.seg{display:flex;flex-wrap:wrap;background:var(--p);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
+.seg button{border:0;background:none;padding:7px 12px;border-radius:7px;color:var(--soft);cursor:pointer;font-size:14px;min-height:36px}
+.seg button.on{background:var(--p3);color:var(--ink);box-shadow:inset 0 -2px 0 var(--ac)}
+.in{background:var(--p2);border:1px solid var(--line2);border-radius:9px;padding:9px 10px;font-size:16px;width:100%}
+label.f{display:block;font-size:13px;color:var(--soft);margin-bottom:4px}
+.form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:end;margin-bottom:14px}
+@media(max-width:700px){.form{grid-template-columns:minmax(0,1fr)}}
+/* grade de estoque */
+.gwrap{overflow-x:auto}
+.grade{border-collapse:separate;border-spacing:4px;font-size:14px}
+.grade th{color:var(--soft);font-weight:600;font-size:12px;padding:4px 6px;text-align:center;white-space:nowrap}
+.grade th.cor{text-align:left;min-width:110px}
+.grade td{padding:0}
+.cel{display:block;width:100%;min-width:64px;border:1px solid var(--line);background:var(--p2);border-radius:10px;padding:6px 8px;text-align:center;cursor:pointer}
+.cel b{display:block;font-size:18px;line-height:1.2;font-variant-numeric:tabular-nums}
+.cel small{display:block;font-size:11px;color:var(--mute);white-space:nowrap}
+.cel.neg{background:var(--badbg);border-color:rgba(244,63,94,.45)}.cel.neg b{color:var(--bad)}
+.cel.low{background:var(--warnbg);border-color:rgba(245,158,11,.45)}.cel.low b{color:var(--warn)}
+.cel.vz{opacity:.45}
+.cel:hover{border-color:var(--ac)}
+.gin{width:70px;text-align:center;background:var(--p2);border:1px solid var(--line2);border-radius:9px;padding:8px 4px;font-size:16px}
+.gin.tem{border-color:var(--ac);background:var(--acbg)}
+.sis{display:block;font-size:11px;color:var(--mute);text-align:center}
+.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{text-align:left;color:var(--soft);font-weight:600;font-size:12px;padding:8px;border-bottom:1px solid var(--line2);white-space:nowrap}
+.tbl td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl td.r,.tbl th.r{text-align:right}
+.tbl small{color:var(--mute)}
+.pill{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:600;white-space:nowrap;background:var(--p3);color:var(--soft)}
+.pill.ok{background:var(--okbg);color:var(--ok)}.pill.bad{background:var(--badbg);color:var(--bad)}.pill.warn{background:var(--warnbg);color:var(--warn)}.pill.ac{background:var(--acbg);color:var(--ac)}
+.pos{color:var(--ok)}.negt{color:var(--bad)}
+@media(max-width:700px){
+  .tbl thead{display:none}.tbl tr{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .tbl td{border:0;padding:2px 0}.tbl td.full{grid-column:1/-1}.tbl td.r{text-align:left}
+}
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%) translateY(80px);background:var(--p);border:1px solid var(--ac);border-radius:12px;padding:10px 16px;box-shadow:0 10px 30px rgba(0,0,0,.4);transition:transform .2s;z-index:60;font-size:14px}
+#toast.show{transform:translateX(-50%) translateY(0)}
+dialog{border:1px solid var(--line2);background:var(--p);color:var(--ink);border-radius:14px;padding:18px;max-width:380px;width:92vw}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+dialog h3{margin:0 0 6px;font-size:17px}
+/* folha de papel para imprimir */
+#folha{display:none}
+@media print{
+  @page{size:A4 landscape;margin:10mm}
+  body{background:#fff;color:#000}
+  .wrap,#toast{display:none!important}
+  #folha{display:block;font:12px/1.3 Arial,sans-serif;color:#000}
+  #folha h1{font-size:18px;margin:0 0 4px}
+  #folha .cab{display:flex;gap:24px;margin:6px 0 10px;font-size:13px}
+  #folha .cab span{flex:1;border-bottom:1px solid #000;padding-bottom:2px}
+  #folha table{border-collapse:collapse;width:100%;margin-bottom:8px}
+  #folha th,#folha td{border:1px solid #000;padding:5px 4px;text-align:center}
+  #folha th.t{text-align:left;width:110px}
+  #folha td.cx{height:30px}
+  #folha .leg{font-size:12px;margin-top:6px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>Estoque · Peças lisas</h1>
+      <p id="sub">Carregando…</p>
+    </div>
+    <button class="btn" id="reload" title="Buscar os dados mais recentes">↻ Atualizar</button>
+  </div>
+  <div class="tabs" role="tablist">
+    <button class="tab on" data-t="estoque">Estoque</button>
+    <button class="tab" data-t="entrada">Entrada de lote</button>
+    <button class="tab" data-t="perdas">Peças mortas e defeito</button>
+    <button class="tab" data-t="contagem">Contagem</button>
+    <button class="tab" data-t="movs">Movimentações</button>
+    <button class="tab" data-t="pend">Não identificados<span class="badge z" id="b-pend">0</span></button>
+  </div>
+  <div id="out"><div class="msg">Carregando…</div></div>
+</div>
+<div id="folha"></div>
+<div id="toast"></div>
+<dialog id="dlg"></dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const AUTH_URL='https://rvmbsqrmrkhegdophfpu.supabase.co', AUTH_KEY='sb_publishable_87-6Lrr7F59aAl1KT_AV2w_WLl6C9of';
+const API='https://hanrfddtnqsveyxzqblx.supabase.co/functions/v1/estoque';
+const TIPOS=['Over','Camiseta','Baby Look','Infantil','Polo','Moletom'];
+const NOME={Over:'Regata Over','Camiseta':'Camiseta','Baby Look':'Baby Look','Infantil':'Infantil','Polo':'Polo','Moletom':'Moletom'};
+const ADULTO=['PP','P','M','G','GG','XG','G1','G2','G3'], INFANTIL=['2','4','6','8','10','12','14','16'];
+const PADRAO_AD=['P','M','G','GG'];
+const CORES=['Preto','Branco','Caqui','Cinza','Azul Marinho','Azul Royal','Azul','Vermelho','Bege','Roxo'];
+const MOT={entrada:['Entrada de lote','ok'],contagem:['Contagem','ac'],venda:['Venda','' ],perda:['Peça morta','bad'],defeito:['Defeito','warn'],ajuste:['Ajuste','ac'],ficha:['Ficha','ac']};
+let sb=null, D=null, tab='estoque', filtroTipo='todos';
+let mais=false;
+const st={ent:{tipo:'Over',cor:'Preto'}, per:{motivo:'perda',cor:'Preto'}, cnt:{tipo:'Over',cor:'Preto'}, mv:{mot:'todos',q:''}};
+const $=s=>document.querySelector(s), out=$('#out');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtD=s=>{if(!s)return'';const d=new Date(s);return d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});};
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast._t);toast._t=setTimeout(()=>t.classList.remove('show'),2800);}
+function tema(){try{const t=parent.document.documentElement.getAttribute('data-theme');t?document.documentElement.setAttribute('data-theme',t):document.documentElement.removeAttribute('data-theme');}catch(e){}}
+tema();try{new MutationObserver(tema).observe(parent.document.documentElement,{attributes:true,attributeFilter:['data-theme']});}catch(e){}
+try{sb=window.supabase.createClient(AUTH_URL,AUTH_KEY);}catch(e){}
+
+async function token(){
+  try{const r=await Promise.race([sb.auth.getSession(),new Promise(res=>setTimeout(()=>res(null),4000))]);const t=r&&r.data&&r.data.session&&r.data.session.access_token;if(t)return t;}catch(_){}
+  try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^sb-.*-auth-token$/.test(k)){const v=JSON.parse(localStorage.getItem(k)||'null');const t=v&&(v.access_token||(v.currentSession&&v.currentSession.access_token));if(t)return t;}}}catch(_){}
+  throw new Error('Faça login no Blue Jay para ver esta aba.');
+}
+async function api(body){
+  const tk=await token();
+  const r=await fetch(API,body?{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tk},body:JSON.stringify(body)}:{headers:{Authorization:'Bearer '+tk}});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.erro||('Erro '+r.status));
+  return j;
+}
+async function carregar(){
+  if(!D)out.innerHTML='<div class="msg">Carregando…</div>';
+  try{D=await api();desenhar();}
+  catch(e){out.innerHTML='<div class="msg err">'+esc(e.message)+'</div>';$('#sub').textContent='';}
+}
+
+// ---------- utilidades da grade ----------
+const tamsDo=t=>t==='Infantil'?INFANTIL:ADULTO;
+function ordTam(a,b){const L=[...ADULTO,...INFANTIL];return L.indexOf(a)-L.indexOf(b);}
+const chave=(t,z,c)=>t+'|'+z+'|'+c;
+function mapaSaldo(){const m=new Map();(D.saldo||[]).forEach(s=>m.set(chave(s.tipo,s.tamanho,s.cor),s));return m;}
+// tamanhos a mostrar para um tipo: os padrão + os que já têm movimento
+function tamsVisiveis(tipo){
+  const usados=new Set((D.saldo||[]).filter(s=>s.tipo===tipo).map(s=>s.tamanho));
+  const base=tipo==='Infantil'?INFANTIL:PADRAO_AD;
+  return tamsDo(tipo).filter(z=>base.includes(z)||usados.has(z));
+}
+function coresDo(tipo){
+  const c=[...new Set((D.saldo||[]).filter(s=>s.tipo===tipo).map(s=>s.cor))];
+  if(!c.includes('Preto'))c.unshift('Preto');
+  return c.sort((a,b)=>a==='Preto'?-1:b==='Preto'?1:a.localeCompare(b));
+}
+function corOpts(sel){
+  const todas=[...new Set([...CORES,...(D.saldo||[]).map(s=>s.cor)])];
+  return todas.map(c=>`<option ${c===sel?'selected':''}>${esc(c)}</option>`).join('')+'<option value="__nova">+ outra cor…</option>';
+}
+function ligarCor(selId,obj){
+  const s=$(selId); if(!s)return;
+  s.onchange=()=>{ if(s.value==='__nova'){const n=prompt('Nome da cor (ex.: Verde, Rosa):');if(n&&n.trim()){obj.cor=n.trim().charAt(0).toUpperCase()+n.trim().slice(1);}desenhar();} else {obj.cor=s.value;desenhar();} };
+}
+const dias=s=>{const d=(s.saida14||0)/14;if(d<=0)return null;return Math.max(0,s.saldo)/d;};
+
+// ---------- telas ----------
+function desenhar(){
+  document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
+  const pend=(D.pendentes||[]).length; const b=$('#b-pend'); b.textContent=pend; b.classList.toggle('z',!pend);
+  const ini=D.inicio?new Date(D.inicio).toLocaleDateString('pt-BR'):'—';
+  $('#sub').textContent='Saída automática pelas vendas do Mercado Livre e da Shopee desde '+ini+' · entrada por lote · perdas pela folha semanal';
+  ({estoque:telaEstoque,entrada:telaEntrada,perdas:telaPerdas,contagem:telaContagem,movs:telaMovs,pend:telaPend})[tab]();
+}
+
+function telaEstoque(){
+  const S=D.saldo||[];
+  const total=S.reduce((s,x)=>s+Math.max(0,x.saldo),0);
+  const neg=S.filter(x=>x.saldo<0).length, low=S.filter(x=>x.saldo>=0&&x.minimo>0&&x.saldo<=x.minimo).length;
+  const saida=S.reduce((s,x)=>s+(x.saida14||0),0);
+  const semCont=!(D.movimentos||[]).some(m=>m.motivo==='contagem'||m.motivo==='entrada');
+  let h='';
+  if(semCont)h+=`<div class="note">👉 <b>Primeiro passo:</b> faça a <b>contagem inicial</b> das lisas que você tem hoje (aba <b>Contagem</b>). Até lá os números ficam negativos, porque o sistema já está descontando as vendas de hoje.</div>`;
+  h+=`<div class="cards">
+    <div class="k"><span>Peças lisas em estoque</span><b class="num">${total}</b><small>soma de todos os tipos</small></div>
+    <div class="k ${low?'warn':''}"><span>Abaixo do mínimo</span><b class="num">${low}</b><small>itens no limite</small></div>
+    <div class="k ${neg?'bad':''}"><span>Negativos</span><b class="num">${neg}</b><small>vendeu mais do que tinha lançado</small></div>
+    <div class="k"><span>Saída média</span><b class="num">${(saida/14).toFixed(1)}/dia</b><small>últimos 14 dias</small></div></div>`;
+  h+=`<div class="bar" style="margin-bottom:12px"><div class="seg" id="ftipo">${['todos',...TIPOS].map(t=>`<button data-t="${t}" class="${filtroTipo===t?'on':''}">${t==='todos'?'Todos':NOME[t]}</button>`).join('')}</div></div>`;
+  const ms=mapaSaldo();
+  (filtroTipo==='todos'?TIPOS:[filtroTipo]).forEach(tipo=>{
+    const tams=tamsVisiveis(tipo), cores=coresDo(tipo);
+    const tot=S.filter(s=>s.tipo===tipo).reduce((a,s)=>a+Math.max(0,s.saldo),0);
+    h+=`<div class="panel"><h2>${NOME[tipo]} <small>${tot} peças</small></h2><div class="gwrap"><table class="grade"><thead><tr><th class="cor">Cor</th>${tams.map(z=>`<th>${z}</th>`).join('')}</tr></thead><tbody>`;
+    cores.forEach(c=>{
+      h+=`<tr><th class="cor">${esc(c)}</th>`+tams.map(z=>{
+        const s=ms.get(chave(tipo,z,c));
+        if(!s)return `<td><button class="cel vz" data-k="${esc(chave(tipo,z,c))}"><b>0</b><small>&nbsp;</small></button></td>`;
+        const d=dias(s); const cls=s.saldo<0?'neg':(s.minimo>0&&s.saldo<=s.minimo)?'low':(s.saldo===0?'vz':'');
+        const sub=s.saldo<=0?(s.saldo<0?'faltam '+(-s.saldo):'sem estoque'):d==null?(s.minimo?'mín '+s.minimo:'&nbsp;'):(d<1?'< 1 dia':Math.floor(d)+(Math.floor(d)===1?' dia':' dias'));
+        return `<td><button class="cel ${cls}" data-k="${esc(chave(tipo,z,c))}" title="Saída 14 dias: ${s.saida14} · mínimo: ${s.minimo}"><b>${s.saldo}</b><small>${sub}</small></button></td>`;
+      }).join('')+'</tr>';
+    });
+    h+='</tbody></table></div></div>';
+  });
+  h+=`<p class="note" style="margin-top:4px">Embaixo do número: <b>para quantos dias</b> o estoque dá, pelo ritmo de venda dos últimos 14 dias. Clique num quadrado para definir o <b>estoque mínimo</b> (fica amarelo quando chegar nele).</p>`;
+  out.innerHTML=h;
+  document.querySelectorAll('#ftipo button').forEach(b=>b.onclick=()=>{filtroTipo=b.dataset.t;desenhar();});
+  document.querySelectorAll('.cel').forEach(b=>b.onclick=()=>dlgMinimo(b.dataset.k));
+}
+
+function dlgMinimo(k){
+  const [tipo,tam,cor]=k.split('|'); const s=mapaSaldo().get(k)||{saldo:0,minimo:0,saida14:0};
+  const dlg=$('#dlg');
+  dlg.innerHTML=`<h3>${NOME[tipo]} ${esc(tam)} · ${esc(cor)}</h3><p style="color:var(--soft);font-size:14px;margin:0 0 12px">Estoque: <b>${s.saldo}</b> · saída nos últimos 14 dias: <b>${s.saida14}</b></p>
+   <label class="f">Estoque mínimo (avisa quando chegar nele)</label><input class="in" id="dmin" type="number" min="0" inputmode="numeric" value="${s.minimo||0}">
+   <div class="bar" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="dcan">Cancelar</button><button class="btn pri" id="dok">Salvar</button></div>`;
+  dlg.showModal(); $('#dmin').select();
+  $('#dcan').onclick=()=>dlg.close();
+  $('#dok').onclick=async()=>{try{await api({acao:'minimo',tipo,tamanho:tam,cor,minimo:+$('#dmin').value||0});dlg.close();toast('✅ Mínimo salvo');carregar();}catch(e){toast('⚠️ '+e.message);}};
+}
+
+function gradeInputs(tipo,id,extra,ph){
+  const tams=(mais||tipo==='Infantil')?tamsDo(tipo):tamsVisiveis(tipo);
+  return `<div class="gwrap"><table class="grade"><thead><tr>${tams.map(z=>`<th>${z}</th>`).join('')}</tr></thead><tbody><tr>${tams.map(z=>`<td><input class="gin" type="number" min="0" inputmode="numeric" data-g="${id}" data-z="${z}" placeholder="${ph||'0'}">${extra?extra(z):''}</td>`).join('')}</tr></tbody></table></div>`;
+}
+const btnMais=()=>`<button class="btn sm" id="bmais" type="button">${mais?'Só P a GG':'+ PP, XG, G1–G3'}</button>`;
+function marcaPreenchidos(){
+  document.querySelectorAll('.gin').forEach(i=>i.addEventListener('input',()=>i.classList.toggle('tem',i.value!==''&&+i.value>=0&&(+i.value>0||i.placeholder==='–'))));
+  const b=$('#bmais'); if(b)b.onclick=()=>{mais=!mais;desenhar();};
+}
+
+function telaEntrada(){
+  const e=st.ent;
+  let h=`<div class="panel"><h2>Entrada de lote <small>o que chegou da costura ou da compra</small></h2>
+   <div class="form"><div><label class="f">Tipo de peça</label><select class="in" id="etipo">${TIPOS.map(t=>`<option value="${t}" ${t===e.tipo?'selected':''}>${NOME[t]}</option>`).join('')}</select></div>
+   <div><label class="f">Cor</label><select class="in" id="ecor">${corOpts(e.cor)}</select></div>
+   <div><label class="f">Observação (opcional)</label><input class="in" id="eobs" placeholder="ex.: lote costura 12/12"></div></div>
+   <div class="bar" style="justify-content:space-between"><label class="f">Quantidade que chegou por tamanho</label>${btnMais()}</div>${gradeInputs(e.tipo,'e')}
+   <div class="bar" style="justify-content:flex-end;margin-top:12px"><span id="etot" style="color:var(--soft)"></span><button class="btn pri" id="eok">Lançar entrada</button></div></div>`;
+  const ult=(D.movimentos||[]).filter(m=>m.motivo==='entrada').slice(0,15);
+  h+=`<div class="panel"><h2>Últimas entradas</h2>${ult.length?tabelaMovs(ult):'<div class="msg" style="padding:14px">Nenhuma entrada lançada ainda.</div>'}</div>`;
+  out.innerHTML=h;
+  $('#etipo').onchange=ev=>{e.tipo=ev.target.value;desenhar();}; ligarCor('#ecor',e); marcaPreenchidos(); ligarDesfazer();
+  const soma=()=>{let n=0;document.querySelectorAll('[data-g=e]').forEach(i=>n+=Math.max(0,+i.value||0));$('#etot').textContent=n?n+' peças':'';};
+  document.querySelectorAll('[data-g=e]').forEach(i=>i.addEventListener('input',soma));
+  $('#eok').onclick=async()=>{
+    const linhas=[...document.querySelectorAll('[data-g=e]')].filter(i=>+i.value>0).map(i=>({tipo:e.tipo,tamanho:i.dataset.z,cor:e.cor,qtd:+i.value}));
+    if(!linhas.length){toast('Preencha a quantidade de algum tamanho.');return;}
+    const n=linhas.reduce((s,l)=>s+l.qtd,0);
+    if(!confirm(`Lançar entrada de ${n} peças de ${NOME[e.tipo]} ${e.cor}?\n\n`+linhas.map(l=>l.tamanho+': '+l.qtd).join('   ')))return;
+    $('#eok').disabled=true;
+    try{await api({acao:'entrada',linhas,obs:$('#eobs').value});toast('✅ Entrada de '+n+' peças lançada');await carregar();}catch(err){toast('⚠️ '+err.message);$('#eok').disabled=false;}
+  };
+}
+
+function telaPerdas(){
+  const p=st.per;
+  let h=`<div class="note">Funciona junto com a <b>folha de papel</b> ao lado da máquina: o operador marca um tracinho cada vez que uma peça morre ou sai com defeito. Uma vez por semana você soma a folha e lança aqui. <button class="btn sm" id="pimp" style="margin-left:6px">🖨 Imprimir folha em branco</button></div>
+  <div class="panel"><h2>Lançar a folha da semana</h2>
+   <div class="form"><div><label class="f">O que aconteceu</label><div class="seg" id="pmot"><button data-m="perda" class="${p.motivo==='perda'?'on':''}">M · Peça morta</button><button data-m="defeito" class="${p.motivo==='defeito'?'on':''}">D · Com defeito</button></div></div>
+   <div><label class="f">Cor</label><select class="in" id="pcor">${corOpts(p.cor)}</select></div>
+   <div><label class="f">Semana / máquina / operador</label><input class="in" id="pobs" placeholder="ex.: semana 08–13/12 · prensa 1 · João"></div></div><div class="bar" style="justify-content:flex-end">${btnMais()}</div>`;
+  TIPOS.forEach(t=>{h+=`<label class="f" style="margin-top:10px">${NOME[t]}</label>`+gradeInputs(t,'p'+TIPOS.indexOf(t));});
+  h+=`<div class="bar" style="justify-content:flex-end;margin-top:12px"><span id="ptot" style="color:var(--soft)"></span><button class="btn pri" id="pok">Lançar ${p.motivo==='perda'?'peças mortas':'peças com defeito'}</button></div></div>`;
+  const ult=(D.movimentos||[]).filter(m=>m.motivo==='perda'||m.motivo==='defeito').slice(0,20);
+  h+=`<div class="panel"><h2>Últimas perdas lançadas</h2>${ult.length?tabelaMovs(ult):'<div class="msg" style="padding:14px">Nenhuma perda lançada ainda.</div>'}</div>`;
+  out.innerHTML=h;
+  document.querySelectorAll('#pmot button').forEach(b=>b.onclick=()=>{p.motivo=b.dataset.m;desenhar();});
+  ligarCor('#pcor',p); marcaPreenchidos(); ligarDesfazer();
+  $('#pimp').onclick=imprimirFolha;
+  const ins=()=>[...document.querySelectorAll('[data-g^=p]')];
+  const soma=()=>{let n=0;ins().forEach(i=>n+=Math.max(0,+i.value||0));$('#ptot').textContent=n?n+' peças':'';};
+  ins().forEach(i=>i.addEventListener('input',soma));
+  $('#pok').onclick=async()=>{
+    const linhas=ins().filter(i=>+i.value>0).map(i=>({tipo:TIPOS[+i.dataset.g.slice(1)],tamanho:i.dataset.z,cor:p.cor,qtd:+i.value,motivo:p.motivo}));
+    if(!linhas.length){toast('Preencha a quantidade de algum tamanho.');return;}
+    const n=linhas.reduce((s,l)=>s+l.qtd,0);
+    if(!confirm(`Lançar ${n} ${p.motivo==='perda'?'peças mortas':'peças com defeito'} (${p.cor})?\n\n`+linhas.map(l=>NOME[l.tipo]+' '+l.tamanho+': '+l.qtd).join('\n')))return;
+    $('#pok').disabled=true;
+    try{await api({acao:'perdas',linhas,obs:$('#pobs').value});toast('✅ '+n+' peças lançadas');await carregar();}catch(err){toast('⚠️ '+err.message);$('#pok').disabled=false;}
+  };
+}
+
+function imprimirFolha(){
+  const tAd=['P','M','G','GG'];
+  const linha=(t,tams)=>`<tr><th class="t">${NOME[t]}</th>${tams.map(()=>'<td class="cx"></td><td class="cx"></td>').join('')}</tr>`;
+  const cab=tams=>`<tr><th class="t" rowspan="2">Peça</th>${tams.map(z=>`<th colspan="2">${z}</th>`).join('')}</tr><tr>${tams.map(()=>'<th>M</th><th>D</th>').join('')}</tr>`;
+  $('#folha').innerHTML=`<h1>Folha de peças mortas e com defeito</h1>
+   <div class="cab"><span>Semana: ____/____ a ____/____</span><span>Máquina:</span><span>Operador:</span></div>
+   <table>${cab(tAd)}${['Over','Camiseta','Baby Look','Polo','Moletom'].map(t=>linha(t,tAd)).join('')}</table>
+   <table>${cab(INFANTIL)}${linha('Infantil',INFANTIL)}</table>
+   <table><tr><th class="t">Outra cor</th><th>Peça / tamanho</th><th>M ou D</th><th>Quantidade</th><th>Motivo</th></tr>${'<tr><td class="cx"></td><td></td><td></td><td></td><td></td></tr>'.repeat(5)}</table>
+   <div class="leg"><b>M</b> = peça morta (não tem mais uso) · <b>D</b> = com defeito · faça um tracinho por peça. Peças pretas na grade de cima; outras cores na tabela de baixo.</div>`;
+  window.print();
+}
+
+function telaContagem(){
+  const c=st.cnt, ms=mapaSaldo(), tams=tamsDo(c.tipo);
+  let h=`<div class="note">Conte as lisas que estão na prateleira e digite o número real. O sistema ajusta a diferença sozinho. Use para a <b>contagem inicial</b> e para a <b>conferência semanal</b>, quando der pra contar só alguns itens. Deixe em branco o que não contou.</div>
+  <div class="panel"><h2>Contagem</h2>
+   <div class="form"><div><label class="f">Tipo de peça</label><select class="in" id="ctipo">${TIPOS.map(t=>`<option value="${t}" ${t===c.tipo?'selected':''}>${NOME[t]}</option>`).join('')}</select></div>
+   <div><label class="f">Cor</label><select class="in" id="ccor">${corOpts(c.cor)}</select></div><div></div></div>
+   <div class="bar" style="justify-content:space-between"><label class="f">Quantidade contada por tamanho <small style="color:var(--mute)">(embaixo: o que o sistema tem hoje)</small></label>${btnMais()}</div>
+   ${gradeInputs(c.tipo,'c',z=>{const s=ms.get(chave(c.tipo,z,c.cor));return `<span class="sis">sistema: ${s?s.saldo:0}</span>`;},'–')}
+   <div class="bar" style="justify-content:flex-end;margin-top:12px"><button class="btn pri" id="cok">Salvar contagem</button></div></div>`;
+  const ult=(D.movimentos||[]).filter(m=>m.motivo==='contagem').slice(0,20);
+  h+=`<div class="panel"><h2>Últimos ajustes de contagem</h2>${ult.length?tabelaMovs(ult):'<div class="msg" style="padding:14px">Nenhuma contagem feita ainda.</div>'}</div>`;
+  out.innerHTML=h;
+  $('#ctipo').onchange=ev=>{c.tipo=ev.target.value;desenhar();}; ligarCor('#ccor',c); marcaPreenchidos(); ligarDesfazer();
+  $('#cok').onclick=async()=>{
+    const linhas=[...document.querySelectorAll('[data-g=c]')].filter(i=>i.value!=='').map(i=>({tipo:c.tipo,tamanho:i.dataset.z,cor:c.cor,contado:+i.value}));
+    if(!linhas.length){toast('Digite a quantidade contada de algum tamanho.');return;}
+    const dif=linhas.map(l=>{const s=ms.get(chave(l.tipo,l.tamanho,l.cor));const at=s?s.saldo:0;return `${l.tamanho}: contado ${l.contado} (sistema ${at}${l.contado!==at?' → ajuste '+(l.contado-at>0?'+':'')+(l.contado-at):''})`;});
+    if(!confirm(`Salvar contagem de ${NOME[c.tipo]} ${c.cor}?\n\n`+dif.join('\n')))return;
+    $('#cok').disabled=true;
+    try{const r=await api({acao:'contagem',linhas});toast(r.ajustados?'✅ '+r.ajustados+' tamanho(s) ajustado(s)':'✅ Estava tudo certo');await carregar();}catch(err){toast('⚠️ '+err.message);$('#cok').disabled=false;}
+  };
+}
+
+function tabelaMovs(lista){
+  return `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Quando</th><th>Peça</th><th class="r">Qtd</th><th>Motivo</th><th>Detalhe</th><th></th></tr></thead><tbody>`+lista.map(m=>{
+    const mt=MOT[m.motivo]||[m.motivo,'']; const lbl=m.origem==='cancelamento'?'Cancelamento':mt[0];
+    const det=m.pedido_id?`<span class="pill">${m.marketplace==='ml'?'ML':'Shopee'}</span> ${esc(m.pedido_id)}<br><small>${esc(m.sku||'')}${m.personalizado?' · personalizado':''}</small>`:`<small>${esc([m.origem,m.obs,m.usuario].filter(Boolean).join(' · '))}</small>`;
+    const pode=['entrada','contagem','perda','defeito','ajuste'].includes(m.motivo);
+    return `<tr><td class="num">${fmtD(m.criado_em)}</td><td><b>${NOME[m.tipo]||esc(m.tipo)} ${esc(m.tamanho)}</b> <small>${esc(m.cor)}</small></td><td class="r num ${m.qtd>0?'pos':'negt'}"><b>${m.qtd>0?'+':''}${m.qtd}</b></td><td><span class="pill ${mt[1]}">${lbl}</span></td><td class="full">${det}</td><td class="r">${pode?`<button class="btn sm" data-desf="${m.id}" title="Apagar este lançamento">Desfazer</button>`:''}</td></tr>`;
+  }).join('')+'</tbody></table></div>';
+}
+function ligarDesfazer(){
+  document.querySelectorAll('[data-desf]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('Apagar este lançamento? O estoque volta como estava antes dele.'))return;
+    try{await api({acao:'desfazer',id:+b.dataset.desf});toast('✅ Lançamento desfeito');carregar();}catch(e){toast('⚠️ '+e.message);}
+  });
+}
+
+function telaMovs(){
+  const f=st.mv; const q=f.q.trim().toLowerCase();
+  let L=(D.movimentos||[]).filter(m=>(f.mot==='todos'||m.motivo===f.mot)&&(!q||[m.pedido_id,m.sku,m.tipo,m.tamanho,m.cor,m.obs,m.titulo].join(' ').toLowerCase().includes(q)));
+  let h=`<div class="bar" style="margin-bottom:12px"><div class="seg" id="mvm">${[['todos','Todos'],['venda','Vendas'],['entrada','Entradas'],['perda','Mortas'],['defeito','Defeito'],['contagem','Contagem']].map(([k,l])=>`<button data-m="${k}" class="${f.mot===k?'on':''}">${l}</button>`).join('')}</div>
+   <input class="in" id="mvq" style="flex:1 1 240px;max-width:360px" placeholder="Buscar pedido, SKU, tamanho…" value="${esc(f.q)}"></div>
+   <div class="panel"><h2>Movimentações <small>${L.length} (últimas 600)</small></h2>${L.length?tabelaMovs(L.slice(0,300)):'<div class="msg" style="padding:14px">Nada encontrado.</div>'}</div>`;
+  out.innerHTML=h;
+  document.querySelectorAll('#mvm button').forEach(b=>b.onclick=()=>{f.mot=b.dataset.m;desenhar();});
+  $('#mvq').oninput=ev=>{f.q=ev.target.value;clearTimeout(telaMovs._t);telaMovs._t=setTimeout(()=>{desenhar();const i=$('#mvq');i.focus();i.setSelectionRange(i.value.length,i.value.length);},350);};
+  ligarDesfazer();
+}
+
+function telaPend(){
+  const P=D.pendentes||[], R=D.regras||[];
+  let h=`<div class="note">Aqui aparecem os itens vendidos que parecem roupa, mas o sistema <b>não conseguiu descobrir o tamanho</b> pelo SKU. Ensine uma vez qual peça lisa aquele SKU usa: ele reprocessa as vendas e passa a entender sozinho dali em diante.</div>
+  <div class="panel"><h2>Não identificados <small>${P.length}</small></h2>`;
+  if(!P.length)h+='<div class="msg" style="padding:14px">✅ Todas as vendas foram identificadas.</div>';
+  else h+=`<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Pedido</th><th>SKU / anúncio</th><th class="r">Qtd</th><th></th></tr></thead><tbody>`+P.map((p,i)=>`<tr><td><span class="pill">${p.marketplace==='ml'?'ML':'Shopee'}</span> ${esc(p.pedido_id)}<br><small>${fmtD(p.data_pedido)}</small></td><td class="full"><b>${esc(p.sku||'(sem SKU)')}</b><br><small>${esc(p.titulo||'')}${p.variacao?' · '+esc(p.variacao):''}</small></td><td class="r">${p.qtd}</td><td class="r">${p.sku?`<button class="btn sm" data-regra="${i}">Ensinar</button>`:''}</td></tr>`).join('')+'</tbody></table></div>';
+  h+='</div>';
+  h+=`<div class="panel"><h2>SKUs ensinados <small>${R.length}</small></h2>${R.length?`<table class="tbl"><thead><tr><th>SKU</th><th>Peça lisa</th><th class="r">Peças por venda</th><th></th></tr></thead><tbody>`+R.map(r=>`<tr><td><b>${esc(r.sku)}</b></td><td>${NOME[r.tipo]||esc(r.tipo)} ${esc(r.tamanho)} · ${esc(r.cor)}</td><td class="r">${r.pecas}</td><td class="r"><button class="btn sm" data-rrem="${esc(r.sku)}">Remover</button></td></tr>`).join('')+'</tbody></table>':'<div class="msg" style="padding:14px">Nenhum SKU ensinado ainda. Os que seguem o seu padrão não precisam.</div>'}</div>`;
+  out.innerHTML=h;
+  document.querySelectorAll('[data-regra]').forEach(b=>b.onclick=()=>dlgRegra(P[+b.dataset.regra]));
+  document.querySelectorAll('[data-rrem]').forEach(b=>b.onclick=async()=>{if(!confirm('Remover a regra deste SKU?'))return;try{await api({acao:'remover_regra',sku:b.dataset.rrem});toast('Regra removida');carregar();}catch(e){toast('⚠️ '+e.message);}});
+}
+function dlgRegra(p){
+  const dlg=$('#dlg');
+  dlg.innerHTML=`<h3>Qual peça lisa esse SKU usa?</h3><p style="color:var(--soft);font-size:13px;margin:0 0 12px"><b>${esc(p.sku)}</b><br>${esc(p.titulo||'')}</p>
+   <label class="f">Tipo</label><select class="in" id="rtipo">${TIPOS.map(t=>`<option value="${t}">${NOME[t]}</option>`).join('')}</select>
+   <label class="f" style="margin-top:8px">Tamanho</label><select class="in" id="rtam"></select>
+   <label class="f" style="margin-top:8px">Cor</label><select class="in" id="rcor">${CORES.map(c=>`<option>${c}</option>`).join('')}</select>
+   <label class="f" style="margin-top:8px">Peças lisas por venda (kit = mais de 1)</label><input class="in" id="rpec" type="number" min="1" value="${(String(p.titulo||'').match(/kit\s*(\d+)/i)||[])[1]||1}">
+   <div class="bar" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="dcan">Cancelar</button><button class="btn pri" id="dok">Salvar</button></div>`;
+  const fillT=()=>{$('#rtam').innerHTML=tamsDo($('#rtipo').value).map(z=>`<option>${z}</option>`).join('');};
+  fillT(); $('#rtipo').onchange=fillT; dlg.showModal();
+  $('#dcan').onclick=()=>dlg.close();
+  $('#dok').onclick=async()=>{try{await api({acao:'regra',sku:p.sku,tipo:$('#rtipo').value,tamanho:$('#rtam').value,cor:$('#rcor').value,pecas:+$('#rpec').value||1});dlg.close();toast('✅ SKU ensinado');carregar();}catch(e){toast('⚠️ '+e.message);}};
+}
+
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{tab=b.dataset.t;if(D)desenhar();});
+$('#reload').onclick=carregar;
+carregar();
+setInterval(()=>{if(!document.hidden&&!$('#dlg').open&&!document.querySelector('.gin.tem'))carregar();},120000);
+</script>
+</body>
+</html>
