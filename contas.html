@@ -330,7 +330,7 @@ function aplicarConta(){
   if(conta!=='todas'&&!(dataAll.contas||[]).some(c=>c.id===conta)) conta='todas';
   const f=a=>conta==='todas'?(a||[]):(a||[]).filter(x=>!x.conta_id||x.conta_id===conta);
   data={...dataAll};
-  ['pedidos','a_enviar_antigos','sp_pendentes','a_liberar','mensagens','reclamacoes','devolucoes','vendas_dev','anuncios'].forEach(k=>data[k]=f(dataAll[k]));
+  ['pedidos','a_enviar_antigos','sp_pendentes','a_liberar','mensagens','reclamacoes','devolucoes','vendas_dev','anuncios','descontos'].forEach(k=>data[k]=f(dataAll[k]));
   data.acertos=conta==='todas'?(dataAll.acertos||[]):(dataAll.acertos||[]).filter(a=>!a.p.conta_id||a.p.conta_id===conta);
   if(conta!=='todas') data.contas=(dataAll.contas||[]).filter(c=>c.id===conta);
   const box=$('#conta'), cs=dataAll.contas||[];
@@ -368,7 +368,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=custoEntrega(p,cfg);
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.marketplace==='shopee'?p.repasse==null:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261211160000';
+const VERSAO='20261211170000';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 // pega o login sem travar: se o navegador demorar (várias abas abertas), lê direto do login salvo
@@ -576,6 +576,14 @@ const numVenda=p=>`#${esc(p.venda_id||p.pedido_id)}${cpBtn(p.venda_id||p.pedido_
 const ehShopee=id=>/[A-Za-z]/.test(String(id||''));
 function urlVenda(id){return ehShopee(id)?'https://seller.shopee.com.br/portal/sale/order?search='+encodeURIComponent(id):'https://www.mercadolivre.com.br/vendas/'+encodeURIComponent(id)+'/detalhe';}
 function filtrar(a){ return mp==='todos'?a:a.filter(x=>x.marketplace===mp); }
+// descontos avulsos (DIFAL que a Shopee ou o ML tiram da conta sem ser da venda): entram no lucro pela data do desconto
+const mpConta=id=>((dataAll&&dataAll.contas)||[]).find(c=>c.id===id)?.marketplace||'';
+function descontosPer(){
+  if(!data||!data._de) return [];
+  const de=data._de.getTime(), ate=data._ate.getTime();
+  return (data.descontos||[]).filter(d=>{const t=new Date(d.data+'T12:00:00-03:00').getTime();return t>=de&&t<ate&&(mp==='todos'||mpConta(d.conta_id)===mp);});
+}
+const descontosTot=()=>descontosPer().reduce((s,d)=>s+(+d.valor||0),0);
 
 // ---------- Compensações da Shopee: dinheiro que a Shopee pôs na carteira por extravio, objeto perdido, devolução danificada...
 // Fica separado do lucro e das ocorrências: aqui só lista, com filtros.
@@ -658,7 +666,7 @@ function desenhar0(soBadges){
 
 function geral(peds,v){
   const fat=v.reduce((s,p)=>s+(+p.total||0),0), tx=v.reduce((s,p)=>s+(+p.taxa_venda||0),0), fr=v.reduce((s,p)=>s+(+p.frete||0),0);
-  const cdf=mapaCustos(), cs=v.map(p=>contaPedido(p,cdf)), rec=cs.reduce((s,c)=>s+c.receb,0), luc=cs.reduce((s,c)=>s+c.lucro,0)+devolvidasDe(peds).reduce((s,p)=>s+contaDevolucao(p,cdf).lucro,0)+acertosLuc(cdf), faltaC=cs.filter(c=>c.falta).length;
+  const cdf=mapaCustos(), cs=v.map(p=>contaPedido(p,cdf)), rec=cs.reduce((s,c)=>s+c.receb,0), luc=cs.reduce((s,c)=>s+c.lucro,0)+devolvidasDe(peds).reduce((s,p)=>s+contaDevolucao(p,cdf).lucro,0)+acertosLuc(cdf)-descontosTot(), faltaC=cs.filter(c=>c.falta).length;
   const liq=rec, canc=peds.length-v.length, un=v.reduce((s,p)=>s+(p.itens||[]).reduce((a,i)=>a+(+i.qtd||0),0),0);
   const semFrete=v.filter(p=>p.frete==null&&p.envio_tipo!=='self_service').length;
   out.innerHTML=`
@@ -833,7 +841,7 @@ function mcVendas(g){const l=g.lst.slice().sort((a,b)=>new Date(b.p.data_pedido)
 function lucro(v,devs){
   if(devs===undefined) devs=lucro._devs||[]; else lucro._devs=devs;
   const cdf=mapaCustos(), cfg=data.config||{}, cs=v.map(p=>({p,c:contaPedido(p,cdf)})).concat((devs||[]).map(p=>({p,c:contaDevolucao(p,cdf)}))).concat((data.acertos||[]).map(a=>({p:a.p,c:contaAcerto(a,cdf)}))).sort((a,b)=>new Date(b.p.data_pedido)-new Date(a.p.data_pedido));
-  const S=f=>cs.reduce((s,x)=>s+x.c[f],0), fat=S('tot'), luc=S('lucro');
+  const S=f=>cs.reduce((s,x)=>s+x.c[f],0), fat=S('tot'), dscL=descontosPer(), dsc=dscL.reduce((s,d)=>s+(+d.valor||0),0), luc=S('lucro')-dsc;
   const pkw=semAcento(pf.kw).split(/\s+/).filter(Boolean), png=palavrasNeg(pf.neg);
   const csF=cs.filter(({p,c})=>{const t=semAcento((p.itens||[]).map(i=>(i.titulo||'')+' '+(i.sku||'')).join(' ')+' '+(p.ids||p.pedido_id));
     return pkw.every(w=>temPalavra(t,w))&&!png.some(w=>iniPalavra(t,w))&&(pf.so==='todos'||(pf.so==='dev'?(c.dev||c.acerto):pf.so==='prej'?(c.lucro<0&&!(c.dev&&!c.mlNet&&!c.cp)):pf.so==='div'?c.dif<-0.1:c.falta));});
@@ -864,6 +872,9 @@ function lucro(v,devs){
   const impTxt=ctsImp.length===1?val(impPct(ctsImp[0].id))+'%':ctsImp.map(c=>`${c.apelido} ${impOn(c.id)?val(impPct(c.id))+'%':'desligado'}`).join(' · ');
   const chaveImp=`<label class="sw" title="Ligue ou desligue o imposto no cálculo do lucro${conta==='todas'?' (vale para todas as contas)':''}"><input type="checkbox" id="imp-on" ${impLig?'checked':''}> Descontar imposto (${esc(impTxt)})</label>`;
   const nav=`<div style="display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:14px"><div class="seg" id="lsub" style="display:inline-flex">${[['pedidos','Lucro por pedido'],['produtos',`Custo dos produtos ${semC.length?`<span class="badge">${int(semC.length)}</span>`:''}`],['margem','Margem de contribuição'],['resumo','Resumo e impostos']].map(([k,t])=>`<button data-l="${k}" class="${subLuc===k?'on':''}">${t}</button>`).join('')}</div>${chaveImp}</div>`;
+  const dscPainel=`<div class="panel"><h2>DIFAL e descontos avulsos<small>o que o marketplace tirou da conta sem ser de uma venda · ${int(dscL.length)} no período · ${brl(dsc)} · já descontado do lucro</small></h2>
+    ${dscL.length?`<table class="tbl"><thead><tr><th>Data</th><th>Conta</th><th>Tipo</th><th>Detalhe</th><th class="r">Valor</th></tr></thead><tbody>${dscL.slice().sort((a,b)=>String(b.data).localeCompare(String(a.data))).map(d=>`<tr><td data-l="Data" class="num">${esc(String(d.data).split('-').reverse().join('/'))}</td><td data-l="Conta"><span class="loja">${esc(nomeConta(d.conta_id)||'—')}</span></td><td data-l="Tipo"><span class="pill bad">${esc(d.tipo||'')}</span></td><td data-l="Detalhe" class="full">${esc(d.obs||'')}</td><td data-l="Valor" class="r num" style="color:var(--bad)">−${brl(d.valor)}</td></tr>`).join('')}</tbody></table>`:'<div class="msg" style="padding:16px">Nenhum desconto avulso no período.</div>'}
+    <p class="sync" style="margin:10px 0 0">Shopee: o DIFAL vem sozinho da carteira de vendedor (cobrado quando o pedido cai em fiscalização). Mercado Livre: ainda não vem sozinho.</p></div>`;
   const secResumo=`  <div class="grid2">
   <div class="panel"><h2>Lucro do período<small>vendas pagas</small></h2>
     <div class="wf">
@@ -875,6 +886,7 @@ function lucro(v,devs){
       <div class="neg"><span>− Imposto ${impLig?'('+esc(impTxt)+' sobre a venda)':'(desligado)'}</span><span class="num">${brl(S('imp'))}</span></div>
       <div class="neg"><span>− Embalagem</span><span class="num">${brl(S('emb'))}</span></div>
       <div class="neg"><span>− Entregas Flex / Entrega Direta (transportadora)</span><span class="num">${brl(S('flex'))}</span></div>
+      ${dsc?`<div class="neg"><span>− DIFAL e descontos avulsos (${int(dscL.length)})</span><span class="num">${brl(dsc)}</span></div>`:''}
       <div class="fin ${luc<0?'ruim':''}"><span>= Lucro final</span><span class="num">${brl(luc)}</span></div>
     </div>
     <p class="sync" style="margin-top:8px">Margem: <b>${fat?(luc/fat*100).toFixed(1):0}%</b>${cs.some(x=>x.c.falta)?` · <span style="color:var(--warn)">${int(cs.filter(x=>x.c.falta).length)} vendas com produto sem custo — o lucro está maior do que o real até você preencher</span>`:''}</p>
@@ -983,7 +995,7 @@ function lucro(v,devs){
     ${glV.slice(0,mcLim).map(g=>`<tr class="mcrow ${mcAberto.has(g.k)?'aberto':''}" data-mck="${esc(g.k)}" title="Clique para ver as vendas"><td class="full prod"><span class="mcseta">${mcAberto.has(g.k)?'▾':'▸'}</span> ${esc(g.titulo)}<small>${esc([...g.skus].slice(0,4).join(', '))}${g.skus.size>4?' +'+(g.skus.size-4):''}</small></td><td data-l="Vendas" class="r num">${int(g.vendas)}</td><td data-l="Peças" class="r num">${int(g.pecas)}</td><td data-l="Faturamento" class="r num">${brl(g.fat)}</td><td data-l="Recebido" class="r num">${brl(g.rec)}</td><td data-l="Custo" class="r num">${brl(g.cp)}</td><td data-l="Imposto" class="r num">${brl(g.imp)}</td><td data-l="Embal./Flex" class="r num">${brl(g.ef)}</td><td data-l="Lucro" class="r num"><b style="color:${g.luc<0?'var(--bad)':'var(--ok)'}">${brl(g.luc)}</b></td><td data-l="MC %" class="r num">${mcPill(g.mc)}</td></tr>${mcAberto.has(g.k)?mcVendas(g):''}`).join('')||'<tr><td class="full empty" colspan="10">Nenhum produto com esse filtro.</td></tr>'}
     </tbody></table></div>${gl.length>mcLim?`<button class="btn more" id="mc-mais">Mostrar mais (${int(gl.length-mcLim)})</button>`:''}
     <p class="sync" style="margin-top:10px">MC % = lucro ÷ valor da venda. ${semCustoMC?`${int(semCustoMC)} vendas ficaram de fora porque o produto ainda está sem custo.`:''} O imposto entra só se a chave "Descontar imposto" estiver ligada.</p></div>`;
-  out.innerHTML=nav+(subLuc==='produtos'?secProdutos:subLuc==='resumo'?secResumo:subLuc==='margem'?secMargem:secPedidos);
+  out.innerHTML=nav+(subLuc==='produtos'?secProdutos:subLuc==='resumo'?secResumo+dscPainel:subLuc==='margem'?secMargem:secPedidos);
   const on=(sel,ev,fn)=>{const e=$(sel);if(e)e.addEventListener(ev,fn);};
   let mcT; on('#mc-kw','input',e=>{mcf.kw=e.target.value;clearTimeout(mcT);mcT=setTimeout(()=>{lucro(v);const i=$('#mc-kw');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},300);});
   out.querySelectorAll('#mc-ord button').forEach(b=>b.addEventListener('click',()=>{mcf.ord=b.dataset.o;lucro(v);}));
