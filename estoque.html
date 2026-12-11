@@ -135,7 +135,7 @@ const NOME={Over:'Regata Over','Camiseta':'Camiseta','Baby Look':'Baby Look','In
 const ADULTO=['PP','P','M','G','GG','XG','G1','G2','G3'], INFANTIL=['2','4','6','8','10','12','14','16'];
 const PADRAO_AD=['P','M','G','GG'];
 const CORES=['Preto','Branco','Caqui','Cinza','Azul Marinho','Azul Royal','Azul','Vermelho','Bege','Roxo'];
-const MOT={entrada:['Entrada de lote','ok'],contagem:['Contagem','ac'],venda:['Venda','' ],perda:['Peça morta','bad'],defeito:['Defeito','warn'],ajuste:['Ajuste','ac'],ficha:['Ficha','ac']};
+const MOT={entrada:['Entrada de lote','ok'],contagem:['Contagem','ac'],venda:['Venda','' ],perda:['Peça morta','bad'],defeito:['Defeito','warn'],ajuste:['Ajuste','ac'],ficha:['Ficha de produção','ac']};
 let sb=null, D=null, tab='estoque', filtroTipo='todos';
 let mais=false;
 const st={ent:{tipo:'Over',cor:'Preto'}, per:{motivo:'perda',cor:'Preto'}, cnt:{tipo:'Over',cor:'Preto'}, mv:{mot:'todos',q:''}};
@@ -196,7 +196,7 @@ function desenhar(){
   document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
   const pend=(D.pendentes||[]).length; const b=$('#b-pend'); b.textContent=pend; b.classList.toggle('z',!pend);
   const ini=D.inicio?new Date(D.inicio).toLocaleDateString('pt-BR'):'—';
-  $('#sub').textContent='Saída automática pelas vendas do Mercado Livre e da Shopee desde '+ini+' · entrada por lote · perdas pela folha semanal';
+  $('#sub').textContent='Saída automática pelas vendas do ML e da Shopee desde '+ini+' · no personalizado a ficha de produção manda · entrada por lote · perdas pela folha semanal';
   ({estoque:telaEstoque,entrada:telaEntrada,perdas:telaPerdas,contagem:telaContagem,movs:telaMovs,pend:telaPend})[tab]();
 }
 
@@ -207,6 +207,7 @@ function telaEstoque(){
   const saida=S.reduce((s,x)=>s+(x.saida14||0),0);
   const semCont=!(D.movimentos||[]).some(m=>m.motivo==='contagem'||m.motivo==='entrada');
   let h='';
+  if(D.fichas_erro)h+=`<div class="note">⚠️ Não consegui ler as fichas de produção agora (${esc(D.fichas_erro)}). As vendas continuam baixando normalmente; tente “Atualizar”.</div>`;
   if(semCont)h+=`<div class="note">👉 <b>Primeiro passo:</b> faça a <b>contagem inicial</b> das lisas que você tem hoje (aba <b>Contagem</b>). Até lá os números ficam negativos, porque o sistema já está descontando as vendas de hoje.</div>`;
   h+=`<div class="cards">
     <div class="k"><span>Peças lisas em estoque</span><b class="num">${total}</b><small>soma de todos os tipos</small></div>
@@ -230,6 +231,7 @@ function telaEstoque(){
     });
     h+='</tbody></table></div></div>';
   });
+  h+=`<p class="note" style="margin-top:4px"><b>Personalizado:</b> quando existe ficha de produção para o pedido (pelo nº do envio do ML, nº do pedido da Shopee ou pedido de loja física), o estoque usa a <b>grade da ficha</b> no lugar do que o SKU baixou. Se o cliente trocou os tamanhos do kit, vale o que está na ficha.</p>`;
   h+=`<p class="note" style="margin-top:4px">Embaixo do número: <b>para quantos dias</b> o estoque dá, pelo ritmo de venda dos últimos 14 dias. Clique num quadrado para definir o <b>estoque mínimo</b> (fica amarelo quando chegar nele).</p>`;
   out.innerHTML=h;
   document.querySelectorAll('#ftipo button').forEach(b=>b.onclick=()=>{filtroTipo=b.dataset.t;desenhar();});
@@ -348,7 +350,7 @@ function telaContagem(){
 function tabelaMovs(lista){
   return `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Quando</th><th>Peça</th><th class="r">Qtd</th><th>Motivo</th><th>Detalhe</th><th></th></tr></thead><tbody>`+lista.map(m=>{
     const mt=MOT[m.motivo]||[m.motivo,'']; const lbl=m.origem==='cancelamento'?'Cancelamento':mt[0];
-    const det=m.pedido_id?`<span class="pill">${m.marketplace==='ml'?'ML':'Shopee'}</span> ${esc(m.pedido_id)}<br><small>${esc(m.sku||'')}${m.personalizado?' · personalizado':''}</small>`:`<small>${esc([m.origem,m.obs,m.usuario].filter(Boolean).join(' · '))}</small>`;
+    const det=m.marketplace==='ficha'?`<span class="pill ac">Ficha</span> ${esc(m.pedido_id)}<br><small>${m.qtd>0?'devolve o que o SKU tinha baixado':'baixa pela grade da ficha'}</small>`:m.pedido_id?`<span class="pill">${m.marketplace==='ml'?'ML':'Shopee'}</span> ${esc(m.pedido_id)}<br><small>${esc(m.sku||'')}${m.personalizado?' · personalizado':''}</small>`:`<small>${esc([m.origem,m.obs,m.usuario].filter(Boolean).join(' · '))}</small>`;
     const pode=['entrada','contagem','perda','defeito','ajuste'].includes(m.motivo);
     return `<tr><td class="num">${fmtD(m.criado_em)}</td><td><b>${NOME[m.tipo]||esc(m.tipo)} ${esc(m.tamanho)}</b> <small>${esc(m.cor)}</small></td><td class="r num ${m.qtd>0?'pos':'negt'}"><b>${m.qtd>0?'+':''}${m.qtd}</b></td><td><span class="pill ${mt[1]}">${lbl}</span></td><td class="full">${det}</td><td class="r">${pode?`<button class="btn sm" data-desf="${m.id}" title="Apagar este lançamento">Desfazer</button>`:''}</td></tr>`;
   }).join('')+'</tbody></table></div>';
@@ -363,7 +365,7 @@ function ligarDesfazer(){
 function telaMovs(){
   const f=st.mv; const q=f.q.trim().toLowerCase();
   let L=(D.movimentos||[]).filter(m=>(f.mot==='todos'||m.motivo===f.mot)&&(!q||[m.pedido_id,m.sku,m.tipo,m.tamanho,m.cor,m.obs,m.titulo].join(' ').toLowerCase().includes(q)));
-  let h=`<div class="bar" style="margin-bottom:12px"><div class="seg" id="mvm">${[['todos','Todos'],['venda','Vendas'],['entrada','Entradas'],['perda','Mortas'],['defeito','Defeito'],['contagem','Contagem']].map(([k,l])=>`<button data-m="${k}" class="${f.mot===k?'on':''}">${l}</button>`).join('')}</div>
+  let h=`<div class="bar" style="margin-bottom:12px"><div class="seg" id="mvm">${[['todos','Todos'],['venda','Vendas'],['entrada','Entradas'],['ficha','Fichas'],['perda','Mortas'],['defeito','Defeito'],['contagem','Contagem']].map(([k,l])=>`<button data-m="${k}" class="${f.mot===k?'on':''}">${l}</button>`).join('')}</div>
    <input class="in" id="mvq" style="flex:1 1 240px;max-width:360px" placeholder="Buscar pedido, SKU, tamanho…" value="${esc(f.q)}"></div>
    <div class="panel"><h2>Movimentações <small>${L.length} (últimas 600)</small></h2>${L.length?tabelaMovs(L.slice(0,300)):'<div class="msg" style="padding:14px">Nada encontrado.</div>'}</div>`;
   out.innerHTML=h;
