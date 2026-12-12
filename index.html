@@ -1845,6 +1845,9 @@ function sincronizarContas(){
       const porCod = new Map();
       DATA.concat(EXCLUIDOS).forEach(function(r){ const k = String(r.codigo||'').trim().toUpperCase(); if(k && k !== 'N/D') porCod.set(k, r); });
       let novas = 0, mexeu = false;
+      // transportadora ENTREGOU e o cliente abriu pedido de devolução/reembolso: o pacote foi recebido,
+      // então não é problema de entrega — vai para a aba Devoluções (Agência / Shopee Express)
+      j.ocorrencias.forEach(function(o){ if(o.grupo === 'entrega' && /^Transportadora entregou/.test(o.motivo_descricao || '')){ o.grupo = 'agencia'; o.motivo = 'Devolução'; o.frete = null; o._recebeu = true; o.motivo_descricao = String(o.motivo_descricao).replace(' (pedir prova de entrega à transportadora)', ''); } });
       const naLista = new Set();
       j.ocorrencias.forEach(function(o){ naLista.add(String(o.codigo||'').toUpperCase()); (o.ids||[]).forEach(function(id){ naLista.add(String(id).toUpperCase()); }); });
       j.ocorrencias.forEach(function(o){
@@ -1861,7 +1864,7 @@ function sincronizarContas(){
         }
         // automáticas mudam de aba se o caso mudar (ex.: virou devolução); as manuais ficam onde você pôs
         // a aba segue o pedido de verdade: devolução vai para Devoluções, pendência com a transportadora fica em Entrega
-        if(o.grupo && grupoDe(r) !== o.grupo){ r.grupo = o.grupo; if(o.grupo === 'agencia' && r.auto) r.frete = null; recomputeValorTotal(DATA.indexOf(r)); mexeu = true; }
+        if(o.grupo && grupoDe(r) !== o.grupo){ r.grupo = o.grupo; if(o.grupo === 'agencia' && r.auto) r.frete = null; if(o._recebeu && r.motivo === 'Não recebi') r.motivo = 'Devolução'; recomputeValorTotal(DATA.indexOf(r)); mexeu = true; }
         if(r.auto && !r.status_manual) set('motivo', o.motivo);
         // loja e canal vêm do pedido de verdade (corrige o que foi digitado errado)
         set('loja', o.loja); set('canal', o.canal);
