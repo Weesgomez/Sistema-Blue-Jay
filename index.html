@@ -1861,6 +1861,8 @@ function sincronizarContas(){
         if(!r.codigo_rastreio || r.codigo_rastreio === 'N/D') set('codigo_rastreio', o.codigo_rastreio);
         if(!r.status_manual) set('status', o.status);
         if(!r.resol_manual) set('resolucao', o.resolucao);
+        // o marketplace encerrou o caso: sai de "Continuar"/"Pedindo evidências" mesmo se o status foi escolhido na mão
+        if(['CONTINUAR','PEDINDO EVIDENCIAS'].includes(r.status) && ['RESOLVIDO','DEVOLVIDO'].includes(o.status)){ r.status = o.status; mexeu = true; if(o.resolucao === 'Resolvido' && r.resolucao !== 'Resolvido'){ aplicarResol(r, 'resolucao', 'Resolvido'); } }
         if(r.resolucao === 'Resolvido' && !r.resolvido_em){ r.resolvido_em = hojeISO(); mexeu = true; }
         if(o.recebido_em && (!r.como || r.como === '—')){ r.como = 'Pacote voltou'; mexeu = true; }
         if(r.auto && !r.desc_manual) set('motivo_descricao', o.motivo_descricao);
