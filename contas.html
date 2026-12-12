@@ -376,7 +376,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=custoEntrega(p,cfg);
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.marketplace==='shopee'?p.repasse==null:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261212113000';
+const VERSAO='20261212114500';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 // pega o login sem travar: se o navegador demorar (várias abas abertas), lê direto do login salvo
@@ -707,7 +707,7 @@ function nfdev(){
       <td data-l="Cancelado em" class="num">${ds(r.cancelado_em)}<br><small class="sync">venda ${ds(r.data_pedido)}</small></td>
       <td data-l="Loja"><span class="pill ${r.marketplace==='ml'?'warn':'bad'}" style="${r.marketplace==='ml'?'background:var(--ml);color:#333':'background:#ee4d2d;color:#fff'}">${r.marketplace==='ml'?'ML':'Shopee'}</span> <span class="loja">${esc(r.loja||'—')}</span></td>
       <td data-l="Pedido" class="num"><a href="${urlVenda(r.codigo)}" target="_blank" rel="noopener">${esc(r.codigo)}</a>${(r.pedidos||[]).length>1||((r.pedidos||[])[0]&&r.pedidos[0]!==r.codigo)?`<br><small class="sync">pedido${r.pedidos.length>1?'s':''} ${r.pedidos.map(esc).join(', ')}</small>`:''}
-        ${r.nf?`<div class="nfv"><b>NF ${esc(r.nf.numero)}</b>${r.nf.serie?` · série ${esc(r.nf.serie)}`:''}${r.nf.emitida_em?` <small class="sync">· ${ds(r.nf.emitida_em)}</small>`:''}${r.nf.chave?`<br><button type="button" class="btn nf-cp" data-c="${esc(r.nf.chave)}" title="${esc(r.nf.chave)}">📋 copiar chave</button>`:''}</div>`:'<div class="nfv"><small class="sync">NF não encontrada no marketplace</small></div>'}</td>
+        ${r.nf?`<div class="nfv"><b>NF ${esc(r.nf.numero)}</b>${r.nf.serie?` · série ${esc(r.nf.serie)}`:''}${r.nf.emitida_em?` <small class="sync">· ${ds(r.nf.emitida_em)}</small>`:''}${r.nf.chave?`<br><button type="button" class="btn nf-cp" data-c="${esc(r.nf.chave)}" title="${esc(r.nf.chave)}">📋 copiar chave</button>`:''}</div>`:`<div class="nfv"><small class="sync">${r.marketplace==='ml'&&r.envio_tipo==='self_service'?'Flex: a NF não vai para o ML — busque pelo nº do pedido no emissor':'NF não encontrada no marketplace — busque pelo nº do pedido no emissor'}</small></div>`}</td>
       <td data-l="Produto" class="full">${prod(r)}</td>
       <td data-l="Quando"><span class="pill ${m[1]}" title="${esc(m[2])}">${m[0]}</span></td>
       <td data-l="Valor" class="r num">${brl(r.total)}</td>
