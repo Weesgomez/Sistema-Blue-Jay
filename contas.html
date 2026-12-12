@@ -687,13 +687,14 @@ function nfdev(){
   const lojas=[...new Set(nfd.map(r=>r.loja).filter(Boolean))].sort();
   const segBtns=(id,itens,atual)=>`<div class="seg" id="${id}" style="display:inline-flex">${itens.map(([k,t])=>`<button data-k="${esc(k)}" class="${atual===k?'on':''}">${t}</button>`).join('')}</div>`;
   const nMl=pend.filter(r=>r.marketplace==='ml').length, nSp=pend.length-nMl, nEnt=pend.filter(r=>r.momento==='entregue').length;
+  const soma=a=>a.reduce((t,r)=>t+(Number(r.total)||0),0), vPend=soma(pend), vMl=soma(pend.filter(r=>r.marketplace==='ml')), vSp=vPend-vMl, vEnt=soma(pend.filter(r=>r.momento==='entregue')), vL=soma(l), vSel=soma([...nfdSel].map(k=>nfd.find(r=>r.marketplace+'|'+r.codigo===k)).filter(Boolean));
   const prod=r=>{const it=(r.itens||[]);const i0=it[0]||{};return `${esc(i0.titulo||'—')}${it.length>1?` <span class="pill">+${it.length-1} item(ns)</span>`:''}${i0.sku?`<br><small class="sync">SKU ${esc(i0.sku)}${i0.qtd>1?' · '+i0.qtd+' un':''}</small>`:''}`;};
   out.innerHTML=`
   <div class="kpis">
-    <div class="k main ${pend.length?'neg':'pos'}"><span>NFs de devolução pendentes</span><b class="num">${int(pend.length)}</b><small>${pend.length?'pedidos cancelados que já tinham nota':'nada pendente 👍'}</small></div>
-    <div class="k"><span>Mercado Livre</span><b class="num">${int(nMl)}</b><small>pendentes</small></div>
-    <div class="k"><span>Shopee</span><b class="num">${int(nSp)}</b><small>pendentes</small></div>
-    <div class="k"><span>Depois de entregue</span><b class="num">${int(nEnt)}</b><small>cancelados por reclamação</small></div>
+    <div class="k main ${pend.length?'neg':'pos'}"><span>NFs de devolução pendentes</span><b class="num">${int(pend.length)}</b><small>${pend.length?`valor total <b>${brl(vPend)}</b>`:'nada pendente 👍'}</small></div>
+    <div class="k"><span>Mercado Livre</span><b class="num">${int(nMl)}</b><small>pendentes · ${brl(vMl)}</small></div>
+    <div class="k"><span>Shopee</span><b class="num">${int(nSp)}</b><small>pendentes · ${brl(vSp)}</small></div>
+    <div class="k"><span>Depois de entregue</span><b class="num">${int(nEnt)}</b><small>cancelados por reclamação · ${brl(vEnt)}</small></div>
   </div>
   <div class="panel">
     <h2>NF de devolução<small>pedidos cancelados que já tinham nota fiscal · emita a nota de devolução e clique em “✔ Emitido” para sair da lista</small></h2>
@@ -706,6 +707,7 @@ function nfdev(){
       <button class="btn" id="nf-rel" title="Buscar de novo">↻</button>
     </div>
     ${nfdF.st==='pend'&&l.length?`<div class="bar" style="margin-bottom:10px"><label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="nf-all" ${nfdSel.size&&nfdSel.size===l.length?'checked':''}> Selecionar todos</label><button class="btn pri" id="nf-lote" ${nfdSel.size?'':'disabled'}>✔ Marcar ${nfdSel.size||''} selecionado${nfdSel.size===1?'':'s'} como emitido${nfdSel.size===1?'':'s'}</button></div>`:''}
+    ${l.length?`<div class="bar" style="margin-bottom:10px;justify-content:space-between"><span><b>${int(l.length)}</b> ${nfdF.st==='pend'?'pendente':'emitida'}${l.length===1?'':'s'} nesta lista · total <b class="num">${brl(vL)}</b></span>${nfdF.st==='pend'&&nfdSel.size?`<span>selecionados: <b>${int(nfdSel.size)}</b> · <b class="num">${brl(vSel)}</b></span>`:''}</div>`:''}
     ${l.length?`<div style="overflow-x:auto"><table class="tbl nfdt"><thead><tr>${nfdF.st==='pend'?'<th></th>':''}<th>Cancelado em</th><th>Loja</th><th>Pedido / NF de venda</th><th>Produto</th><th>Quando cancelou</th><th class="r">Valor</th><th></th></tr></thead><tbody>
     ${l.map(r=>{const k=r.marketplace+'|'+r.codigo, m=NFD_MOM[r.momento]||['—','',''];return `<tr>
       ${nfdF.st==='pend'?`<td data-l="Sel."><input type="checkbox" class="nf-ck" data-k="${esc(k)}" ${nfdSel.has(k)?'checked':''}></td>`:''}
