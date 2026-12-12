@@ -44,6 +44,11 @@ button,input,select{font:inherit;color:inherit}
 .tab.on{color:var(--ink);border-color:var(--ac)}
 .tab[data-t="nfdev"]{color:var(--bad);font-weight:700}
 td[data-l="Quando"] .pill{white-space:normal}
+.nfdt td[data-l="Produto"]{min-width:240px}
+.nfdt td[data-l="Pedido"]{white-space:nowrap}
+.nfdt td[data-l="Loja"]{min-width:120px}
+.nfv{margin-top:6px;font-size:13px}.nfv b{color:var(--ink)}
+.nf-cp{min-height:26px;padding:2px 8px;font-size:12px;margin-top:4px}
 .badge{display:inline-block;min-width:20px;padding:0 6px;margin-left:6px;border-radius:99px;background:var(--bad);color:#fff;font-size:12px;font-weight:700;text-align:center}
 .badge.z{background:var(--p3);color:var(--soft)}
 .msg{padding:40px 20px;text-align:center;color:var(--soft)}
@@ -371,7 +376,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=custoEntrega(p,cfg);
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.marketplace==='shopee'?p.repasse==null:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261212110000';
+const VERSAO='20261212113000';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 // pega o login sem travar: se o navegador demorar (várias abas abertas), lê direto do login salvo
@@ -671,7 +676,7 @@ function nfdev(){
   const kw=semAcento(nfdF.kw.trim()), ds=s=>s?new Date(s).toLocaleDateString('pt-BR'):'—';
   const pend=nfd.filter(r=>!r.emitido_em), emit=nfd.filter(r=>r.emitido_em);
   const base=(nfdF.st==='pend'?pend:emit).filter(r=>(nfdF.mp==='todos'||r.marketplace===nfdF.mp)&&(nfdF.mom==='todos'||(nfdF.mom==='entregue'?r.momento==='entregue':r.momento!=='entregue'))&&(nfdF.loja==='todas'||r.loja===nfdF.loja));
-  const l=base.filter(r=>!kw||semAcento([r.codigo,(r.pedidos||[]).join(' '),r.loja,...(r.itens||[]).map(i=>i.titulo+' '+i.sku)].join(' ')).includes(kw))
+  const l=base.filter(r=>!kw||semAcento([r.codigo,(r.pedidos||[]).join(' '),r.loja,r.nf&&r.nf.numero,r.nf&&r.nf.chave,...(r.itens||[]).map(i=>i.titulo+' '+i.sku)].join(' ')).includes(kw))
     .sort((a,b)=>nfdF.st==='pend'?String(b.cancelado_em).localeCompare(String(a.cancelado_em)):String(b.emitido_em).localeCompare(String(a.emitido_em)));
   [...nfdSel].forEach(k=>{if(!l.some(r=>r.marketplace+'|'+r.codigo===k)) nfdSel.delete(k);});
   const lojas=[...new Set(nfd.map(r=>r.loja).filter(Boolean))].sort();
@@ -692,16 +697,17 @@ function nfdev(){
       ${segBtns('nf-mp',[['todos','ML e Shopee'],['ml','Mercado Livre'],['shopee','Shopee']],nfdF.mp)}
       ${segBtns('nf-mom',[['todos','Todos'],['antes','Antes de entregar'],['entregue','Depois de entregue']],nfdF.mom)}
       ${lojas.length>1?`<select id="nf-loja" class="btn" style="min-height:40px"><option value="todas">Todas as lojas</option>${lojas.map(x=>`<option ${nfdF.loja===x?'selected':''}>${esc(x)}</option>`).join('')}</select>`:''}
-      <input id="nf-kw" class="btn" style="min-width:220px;cursor:text" placeholder="Buscar pedido, produto, SKU…" value="${esc(nfdF.kw)}">
+      <input id="nf-kw" class="btn" style="min-width:220px;cursor:text" placeholder="Buscar pedido, nº da NF, produto, SKU…" value="${esc(nfdF.kw)}">
       <button class="btn" id="nf-rel" title="Buscar de novo">↻</button>
     </div>
     ${nfdF.st==='pend'&&l.length?`<div class="bar" style="margin-bottom:10px"><label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="nf-all" ${nfdSel.size&&nfdSel.size===l.length?'checked':''}> Selecionar todos</label><button class="btn pri" id="nf-lote" ${nfdSel.size?'':'disabled'}>✔ Marcar ${nfdSel.size||''} selecionado${nfdSel.size===1?'':'s'} como emitido${nfdSel.size===1?'':'s'}</button></div>`:''}
-    ${l.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr>${nfdF.st==='pend'?'<th></th>':''}<th>Cancelado em</th><th>Loja</th><th>Pedido</th><th>Produto</th><th>Quando cancelou</th><th class="r">Valor</th><th></th></tr></thead><tbody>
+    ${l.length?`<div style="overflow-x:auto"><table class="tbl nfdt"><thead><tr>${nfdF.st==='pend'?'<th></th>':''}<th>Cancelado em</th><th>Loja</th><th>Pedido / NF de venda</th><th>Produto</th><th>Quando cancelou</th><th class="r">Valor</th><th></th></tr></thead><tbody>
     ${l.map(r=>{const k=r.marketplace+'|'+r.codigo, m=NFD_MOM[r.momento]||['—','',''];return `<tr>
       ${nfdF.st==='pend'?`<td data-l="Sel."><input type="checkbox" class="nf-ck" data-k="${esc(k)}" ${nfdSel.has(k)?'checked':''}></td>`:''}
       <td data-l="Cancelado em" class="num">${ds(r.cancelado_em)}<br><small class="sync">venda ${ds(r.data_pedido)}</small></td>
       <td data-l="Loja"><span class="pill ${r.marketplace==='ml'?'warn':'bad'}" style="${r.marketplace==='ml'?'background:var(--ml);color:#333':'background:#ee4d2d;color:#fff'}">${r.marketplace==='ml'?'ML':'Shopee'}</span> <span class="loja">${esc(r.loja||'—')}</span></td>
-      <td data-l="Pedido" class="num"><a href="${urlVenda(r.codigo)}" target="_blank" rel="noopener">${esc(r.codigo)}</a>${(r.pedidos||[]).length>1||((r.pedidos||[])[0]&&r.pedidos[0]!==r.codigo)?`<br><small class="sync">pedido${r.pedidos.length>1?'s':''} ${r.pedidos.map(esc).join(', ')}</small>`:''}</td>
+      <td data-l="Pedido" class="num"><a href="${urlVenda(r.codigo)}" target="_blank" rel="noopener">${esc(r.codigo)}</a>${(r.pedidos||[]).length>1||((r.pedidos||[])[0]&&r.pedidos[0]!==r.codigo)?`<br><small class="sync">pedido${r.pedidos.length>1?'s':''} ${r.pedidos.map(esc).join(', ')}</small>`:''}
+        ${r.nf?`<div class="nfv"><b>NF ${esc(r.nf.numero)}</b>${r.nf.serie?` · série ${esc(r.nf.serie)}`:''}${r.nf.emitida_em?` <small class="sync">· ${ds(r.nf.emitida_em)}</small>`:''}${r.nf.chave?`<br><button type="button" class="btn nf-cp" data-c="${esc(r.nf.chave)}" title="${esc(r.nf.chave)}">📋 copiar chave</button>`:''}</div>`:'<div class="nfv"><small class="sync">NF não encontrada no marketplace</small></div>'}</td>
       <td data-l="Produto" class="full">${prod(r)}</td>
       <td data-l="Quando"><span class="pill ${m[1]}" title="${esc(m[2])}">${m[0]}</span></td>
       <td data-l="Valor" class="r num">${brl(r.total)}</td>
@@ -718,6 +724,7 @@ function nfdev(){
   const lj=$('#nf-loja'); if(lj) lj.addEventListener('change',e=>{nfdF.loja=e.target.value;nfdev();});
   $('#nf-kw').addEventListener('input',e=>{nfdF.kw=e.target.value;clearTimeout(window._nfT);window._nfT=setTimeout(()=>{nfdev();const k=$('#nf-kw');if(k){k.focus();k.setSelectionRange(k.value.length,k.value.length);}},250);});
   $('#nf-rel').addEventListener('click',()=>{nfd=null;nfdev();carregarNfd(true);});
+  out.querySelectorAll('.nf-cp').forEach(b=>b.addEventListener('click',()=>{const c=b.dataset.c;const ok=()=>{b.textContent='✔ copiada';setTimeout(()=>{b.textContent='📋 copiar chave';},1500);};try{navigator.clipboard.writeText(c).then(ok,()=>{prompt('Chave da NF:',c);});}catch(_){prompt('Chave da NF:',c);}}));
   out.querySelectorAll('.nf-ok').forEach(b=>b.addEventListener('click',()=>{b.disabled=true;b.textContent='…';nfdMarcar([acha(b.dataset.k)],true).catch(e=>{erro(e);nfdev();});}));
   out.querySelectorAll('.nf-un').forEach(b=>b.addEventListener('click',()=>{b.disabled=true;nfdMarcar([acha(b.dataset.k)],false).catch(e=>{erro(e);nfdev();});}));
   out.querySelectorAll('.nf-ck').forEach(c=>c.addEventListener('change',()=>{c.checked?nfdSel.add(c.dataset.k):nfdSel.delete(c.dataset.k);nfdev();}));
