@@ -513,6 +513,8 @@ function tarifasSemDev(){const comDev=new Set((data.devolucoes||[]).map(d=>d.ped
   return '<div class="panel" style="margin-top:14px"><h2>Tarifa de devolução sem devolução registrada<small>'+sem.length+' venda(s) · confira se a cobrança é devida</small></h2>'+sem.map(p=>{const id=p.venda_id||p.pedido_id,i0=(p.itens||[])[0]||{};return '<div class="sync" style="padding:8px 0;border-top:1px solid var(--line)">'+dt(p.data_pedido)+' · Venda #'+esc(id)+cpBtn(id)+' · '+esc(i0.titulo||'')+' · <b>'+brl(tarifaDev(p).v)+'</b></div>';}).join('')+'</div>';}
 // dias para avisar o ML que o pacote voltou com problema (conte a partir da chegada)
 const PRAZO_DEV_DIAS=3;
+// comprador que não posta a devolução: depois de 40 dias da abertura ela sai de "Comprador ainda não postou" (ML e Shopee pagam a venda)
+const PRAZO_POSTAR_DIAS=40;
 function faseDev(d,p){
   // comprador não mandou de volta, o ML encerrou e a venda ficou paga: não é perda
   if(p&&p.status==='paid'&&(d.dinheiro==='available'||d.reclamacao_status==='closed')&&(!d.dev_status||['sem_devolucao','cancelled','expired','failed'].includes(d.dev_status))) return {k:'pago',t:'Venda mantida — comprador não devolveu',c:'ok'};
@@ -524,8 +526,12 @@ function faseDev(d,p){
   if(d.dev_status==='sem_devolucao') return {k:'sem',t:d.reclamacao_status==='closed'?'Encerrada sem envio de volta':'Sem envio de volta (ainda)',c:''};
   if(['cancelled','expired','failed'].includes(d.dev_status)) return {k:'sem',t:'Devolução cancelada / expirada',c:''};
   if(d.dev_status==='shipped'||d.envio_status==='shipped'||(d.origem==='nao_entregue'&&!d.chegou_em)) return {k:'caminho',t:'A caminho de volta',c:'ac'};
+  // conta da abertura ou, se o comprador reabriu a devolução, da reabertura
+  const reab=d.envio_hist&&d.envio_hist.reaberta_em, baseP=[d.aberta_em,reab].filter(Boolean).sort().pop();
+  const limP=baseP?new Date(new Date(baseP).getTime()+PRAZO_POSTAR_DIAS*864e5):null;
+  if(limP&&limP<new Date()) return {k:'expirada',t:'Comprador não postou em '+PRAZO_POSTAR_DIAS+' dias — saiu da lista',c:''};
   if(!d.dev_status) return {k:'aguardando',t:'Buscando dados no ML…',c:''};
-  return {k:'aguardando',t:'Comprador ainda não postou',c:'warn'};
+  return {k:'aguardando',t:'Comprador ainda não postou'+(reab&&baseP===reab?' · reaberta em '+new Date(reab).toLocaleDateString('pt-BR'):'')+(limP?' · some em '+limP.toLocaleDateString('pt-BR'):''),c:'warn'};
 }
 const ENV_DEV={ready_to_ship:'Etiqueta gerada — comprador ainda não postou',shipped:'Em trânsito, a caminho de você',delivered:'Entregue no seu endereço',not_delivered:'Não entregue',cancelled:'Envio cancelado'};
 const SUBDEV={printed:'etiqueta impressa',in_hub:'no centro do ML',dropped_off:'postado pelo comprador',picked_up:'coletado',out_for_delivery:'saiu para entrega',returning_to_sender:'voltando para você',returned:'devolvido para você',delayed:'atrasado',receiver_absent:'destinatário ausente',in_transit:'em trânsito'};
