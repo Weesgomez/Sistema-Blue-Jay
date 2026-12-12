@@ -993,6 +993,7 @@ const GALPAO_META = {
   "—":          { label:"—",                bg:"#3A3F4B", fg:"#CFD6E4" },
   "Chegou":     { label:"Chegou no galpão", bg:"#2E9E5B", fg:"#FFFFFF" },
   "Não chegou": { label:"Não chegou",       bg:"#DA4453", fg:"#FFFFFF" },
+  "Conferir":   { label:"📦 Conferir",       bg:"#E8912D", fg:"#FFFFFF" },
 };
 const GALPAO_ORDER = Object.keys(GALPAO_META);
 // como o caso foi resolvido — decide se entra no lucro (aba Contas) como ganho ou prejuízo, na data em que foi resolvido
@@ -1823,7 +1824,8 @@ function tokenBJ(){
 }
 function marcarGalpao(r, valor){
   r.galpao_em = valor === '—' ? null : new Date().toISOString();
-  if(valor === 'Chegou' && !r.resol_manual){ r.resolucao = 'Resolvido'; r.resolvido_em = r.resolvido_em || hojeISO(); }
+  if(valor === 'Chegou' && (!r.resol_manual || r.conferir_dev)){ r.resolucao = 'Resolvido'; r.resolvido_em = r.resolvido_em || hojeISO(); }
+  if(valor === 'Conferir') return;
   if(valor === 'Chegou' && (!r.como || r.como === '—')) r.como = 'Pacote voltou';
   if(!r.codigo || r.codigo === 'N/D' || valor === '—') return;
   tokenBJ().then(function(tk){
@@ -1887,7 +1889,10 @@ function sincronizarContas(){
 // pedidos em "Continuar" que sumiram da lista de problemas: se o cliente recebeu, vira Resolvido sozinho
 const OC_ENTREGUES_API = MP_API.replace(/mp-dados.*$/, 'oc-entregues');
 function conferirEntregues(tk, naLista){
-  const cand = DATA.filter(function(r){ const k = String(r.codigo||'').trim().toUpperCase(); return ['CONTINUAR','PEDINDO EVIDENCIAS'].includes(r.status) && k && k !== 'N/D'; });
+  const okCod = function(r){ const k = String(r.codigo||'').trim().toUpperCase(); return k && k !== 'N/D'; };
+  // pacote que pode ter voltado para você e ainda não foi conferido no galpão
+  const esperaVolta = function(r){ return (!r.galpao || r.galpao === '—') && r.resolucao !== 'Resolvido'; };
+  const cand = DATA.filter(function(r){ return okCod(r) && (['CONTINUAR','PEDINDO EVIDENCIAS'].includes(r.status) || esperaVolta(r)); });
   if(!cand.length) return;
   fetch(OC_ENTREGUES_API, { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:'Bearer '+tk }, body: JSON.stringify({ codigos: cand.map(function(r){ return String(r.codigo).trim(); }) }) })
     .then(function(x){ return x.json(); }).then(function(j){
@@ -1896,6 +1901,12 @@ function conferirEntregues(tk, naLista){
       cand.forEach(function(r){
         const c = String(r.codigo).trim(), k = c.toUpperCase();
         const diaDe = function(q){ return new Date(new Date(q).getTime() - 3*3600000).toISOString().slice(0,10); };
+        // consta como entregue DE VOLTA para você: fica "Conferir" no galpão até alguém confirmar que chegou
+        const v = esperaVolta(r) && j.devolvidos ? j.devolvidos[c] : null;
+        if(v){ r.galpao = 'Conferir'; r.conferir_dev = true; r.devolvido_em = v;
+          if(['CONTINUAR','EM DEVOLUÇÃO','PEDINDO EVIDENCIAS','REEMBOLSO APROVADO'].includes(r.status)){ r.status = 'DEVOLVIDO'; r.status_manual = true; }
+          n++; return; }
+        if(!['CONTINUAR','PEDINDO EVIDENCIAS'].includes(r.status)) return;
         // entregue ao cliente (só os que já saíram da lista de problemas)
         const q = r.status === 'CONTINUAR' && !naLista.has(k) ? j.entregues[c] : null;
         if(q){ r.status = 'RESOLVIDO'; r.status_manual = true; r.entregue_em = q; aplicarResol(r, 'como', 'Entregue ao cliente', { data: diaDe(q) }); n++; return; }
@@ -1903,7 +1914,7 @@ function conferirEntregues(tk, naLista){
         const e = j.encerrados && j.encerrados[c];
         if(e){ r.status = 'RESOLVIDO'; r.status_manual = true; if(r.resolucao !== 'Resolvido') aplicarResol(r, 'resolucao', 'Resolvido', { data: diaDe(e) }); n++; }
       });
-      if(n){ renderAll(); scheduleSave(); const el = document.getElementById('saveStatus'); if(el) el.title = n + ' pedido(s) entregue(s) ou com reclamação encerrada marcado(s) como Resolvido em ' + new Date().toLocaleTimeString('pt-BR'); }
+      if(n){ renderAll(); scheduleSave(); const el = document.getElementById('saveStatus'); if(el) el.title = n + ' pedido(s) atualizado(s) (entregue, reclamação encerrada ou devolvido para conferir) em ' + new Date().toLocaleTimeString('pt-BR'); }
     }).catch(function(e){ console.warn('Conferir entregues falhou', e); });
 }
 setInterval(puxarOutros, 60000);
