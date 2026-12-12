@@ -1273,7 +1273,10 @@ function updateSelectionUI(){
   }
 }
 
+function focarCodigo(r){ setTimeout(function(){ const tr=document.querySelector('#tbody tr[data-uid="'+r._uid+'"]'); const el=tr&&tr.querySelector('.cell-input[data-field="codigo"]'); if(el){ tr.scrollIntoView({block:'center'}); el.focus(); } }, 50); }
 document.getElementById('addRowBtn').addEventListener('click', ()=>{
+  const semCod = DATA.find(r=>(r.grupo||'entrega')===GRUPO && linhaVazia(r));
+  if(semCod){ dupWarn('⚠ Já tem uma linha sem código. Preencha o código dela antes de adicionar outra.'); focarCodigo(semCod); return; }
   const today = new Date().toISOString().slice(0,10);
   DATA.push({
     loja:'Blue Jay', loja_original:'', codigo:'N/D', codigo_rastreio:'N/D', status:'RESOLVIDO',
@@ -1282,6 +1285,7 @@ document.getElementById('addRowBtn').addEventListener('click', ()=>{
   });
   renderAll();
   document.querySelector('.table-scroll').scrollTop = document.querySelector('.table-scroll').scrollHeight;
+  focarCodigo(DATA[DATA.length-1]);
   scheduleSave();
 });
 
@@ -1569,8 +1573,8 @@ function renderTable(){
     <tr data-row="${r.__idx}" data-uid="${r._uid}"${r._uid===lastEditedUid ? ' class="row-edited"' : ''}>
       <td><input type="checkbox" class="row-select" data-uid="${r._uid}" ${selectedUids.has(r._uid) ? 'checked' : ''}></td>
       <td>${renderChip('loja', r.loja, r.__idx)}</td>
-      <td><input type="text" class="cell-input mono${(__cnt[String(r.codigo||'').trim().toUpperCase()]||0)>1?' dup-err':''}" title="${(__cnt[String(r.codigo||'').trim().toUpperCase()]||0)>1?'Código repetido em outra linha':''}" data-field="codigo" data-row="${r.__idx}"
-            value="${r.codigo==='N/D' ? '' : r.codigo}" placeholder="N/D"></td>
+      <td><input type="text" class="cell-input mono${(__cnt[String(r.codigo||'').trim().toUpperCase()]||0)>1||(!r.codigo||r.codigo==='N/D')?' dup-err':''}" title="${(__cnt[String(r.codigo||'').trim().toUpperCase()]||0)>1?'Código repetido em outra linha':(!r.codigo||r.codigo==='N/D')?'Falta o código do pedido':''}" data-field="codigo" data-row="${r.__idx}"
+            value="${r.codigo==='N/D' ? '' : r.codigo}" placeholder="${(!r.codigo||r.codigo==='N/D')?'falta o código':'N/D'}"></td>
       <td><input type="text" class="cell-input mono" data-field="codigo_rastreio" data-row="${r.__idx}"
             value="${r.codigo_rastreio==='N/D' ? '' : r.codigo_rastreio}" placeholder="N/D"></td>
       <td>${renderChip('status', r.status, r.__idx)}</td>
@@ -1724,6 +1728,9 @@ function doSave(){
     });
 }
 
+// linha sem nenhuma identificação (sem código, sem rastreio, sem valor e sem descrição): não vale guardar
+function linhaVazia(r){ const nd=v=>!v||String(v).trim()===''||String(v).trim()==='N/D'; return r&&nd(r.codigo)&&nd(r.codigo_rastreio)&&r.valor_produto==null&&!String(r.motivo_descricao||'').trim(); }
+function excluirLinha(r){ r.excluido=true; r.excluido_em=new Date().toISOString(); EXCLUIDOS.push(r); selectedUids.delete(r._uid); }
 function aplicarLinhas(rows){
   const vivos = [], excl = [];
   rows.forEach(function(x){ const r = Object.assign({}, x.dados, { rid: x.rid }); if(!GALPAO_META[r.galpao]) r.galpao = '—'; (r.excluido ? excl : vivos).push(r); SNAP.set(x.rid, serial(r)); });
@@ -1731,6 +1738,9 @@ function aplicarLinhas(rows){
   uidCounter = 0; vivos.forEach(function(r){ r._uid = uidCounter++; });
   DATA = vivos; EXCLUIDOS = excl;
   lastSavedSnapshot = JSON.stringify(DATA);
+  // linhas que ficaram sem código e sem nada preenchido saem sozinhas (vão para os excluídos)
+  const vazias = DATA.filter(linhaVazia);
+  if(vazias.length){ DATA = DATA.filter(r=>!linhaVazia(r)); vazias.forEach(excluirLinha); setTimeout(function(){ try{ scheduleSave(); }catch(_){ } }, 0); }
 }
 
 function lerTudo(){
