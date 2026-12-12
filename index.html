@@ -8149,5 +8149,49 @@ updateFloatingScrollbar();
   }
 })();
 </script>
+<!-- Aviso fixo: NFs de devolução pendentes (pedidos cancelados que já tinham nota) -->
+<style>
+#bj-nfd-aviso{position:fixed;right:16px;bottom:16px;z-index:9999;display:none;align-items:center;gap:8px;border:0;border-radius:99px;padding:12px 18px;background:#e11d48;color:#fff;font:700 15px/1.2 system-ui,sans-serif;box-shadow:0 6px 20px rgba(225,29,72,.45);cursor:pointer;animation:bjNfdPulso 2.4s ease-in-out infinite}
+#bj-nfd-aviso:hover{background:#be123c}
+@keyframes bjNfdPulso{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+.bj-nfd-n{display:inline-block;min-width:20px;padding:0 6px;margin-left:6px;border-radius:99px;background:#e11d48;color:#fff;font-size:12px;font-weight:700;text-align:center}
+@media (max-width:700px){#bj-nfd-aviso{right:10px;bottom:10px;padding:10px 14px;font-size:14px}}
+</style>
+<button type="button" id="bj-nfd-aviso" title="Pedidos cancelados que já tinham nota fiscal e ainda não tiveram a NF de devolução marcada como emitida"></button>
+<script>
+(function(){
+  var API = 'https://hanrfddtnqsveyxzqblx.supabase.co/functions/v1/nf-dev?resumo=1';
+  var aviso = document.getElementById('bj-nfd-aviso');
+  function token(){
+    try{ for(var i=0;i<localStorage.length;i++){ var k=localStorage.key(i); if(/^sb-rvmbsqrmrkhegdophfpu-auth-token$/.test(k)){ var v=JSON.parse(localStorage.getItem(k)||'null'); var t=v&&(v.access_token||(v.currentSession&&v.currentSession.access_token)); if(t) return t; } } }catch(e){}
+    return null;
+  }
+  function mostrar(n){
+    var btn = document.querySelector('#app-switcher .app-switch-btn[data-view="contas"]');
+    if(btn){ var s = btn.querySelector('.bj-nfd-n'); if(n>0){ if(!s){ s=document.createElement('span'); s.className='bj-nfd-n'; btn.appendChild(s); } s.textContent=n; } else if(s){ s.remove(); } }
+    if(n>0){ aviso.textContent = '⚠️ ' + n + ' NF' + (n>1?'s':'') + ' de devolução pendente' + (n>1?'s':''); aviso.style.display='flex'; }
+    else aviso.style.display='none';
+  }
+  function buscar(){
+    var p = window.__bjPerm; if(!p || !p.contas){ mostrar(0); return; }
+    var t = token(); if(!t) return;
+    fetch(API, {headers:{Authorization:'Bearer '+t}}).then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){ if(j && j.ok) mostrar(Number(j.pendentes)||0); }).catch(function(){});
+  }
+  aviso.addEventListener('click', function(){
+    var btn = document.querySelector('#app-switcher .app-switch-btn[data-view="contas"]');
+    var f = document.getElementById('contas-iframe');
+    var jaCarregado = f && f.getAttribute('src');
+    if(!jaCarregado){ try{ sessionStorage.setItem('bj_abrir_nfdev','1'); }catch(e){} }
+    if(btn) btn.click();
+    if(jaCarregado){ try{ f.contentWindow.postMessage({bjAbrir:'nfdev'}, '*'); }catch(e){} }
+  });
+  // a tela de contas avisa quando você marca uma nota como emitida
+  window.addEventListener('message', function(e){ if(e.data && typeof e.data.bjNfd === 'number') mostrar(e.data.bjNfd); });
+  var tentativas = 0;
+  (function esperar(){ if(window.__bjPerm){ buscar(); } else if(tentativas++ < 60){ setTimeout(esperar, 1000); } })();
+  setInterval(function(){ if(!document.hidden) buscar(); }, 10*60*1000);
+})();
+</script>
 </body>
 </html>

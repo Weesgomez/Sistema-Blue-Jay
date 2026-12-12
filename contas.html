@@ -42,6 +42,8 @@ button,input,select{font:inherit;color:inherit}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:6px 0 18px;overflow-x:auto}
 .tab{flex:none;border:0;background:none;padding:11px 14px;color:var(--soft);cursor:pointer;white-space:nowrap;border-bottom:2px solid transparent;min-height:44px}
 .tab.on{color:var(--ink);border-color:var(--ac)}
+.tab[data-t="nfdev"]{color:var(--bad);font-weight:700}
+td[data-l="Quando"] .pill{white-space:normal}
 .badge{display:inline-block;min-width:20px;padding:0 6px;margin-left:6px;border-radius:99px;background:var(--bad);color:#fff;font-size:12px;font-weight:700;text-align:center}
 .badge.z{background:var(--p3);color:var(--soft)}
 .msg{padding:40px 20px;text-align:center;color:var(--soft)}
@@ -84,6 +86,7 @@ button,input,select{font:inherit;color:inherit}
     <button class="tab" data-t="dev">Devoluções<span class="badge z" id="b-dev">0</span></button>
     <button class="tab" data-t="atend">Mensagens e reclamações<span class="badge z" id="b-at">0</span></button>
     <button class="tab" data-t="comp">Compensações Shopee<span class="badge z" id="b-comp">0</span></button>
+    <button class="tab" data-t="nfdev">⚠️ NF de devolução<span class="badge z" id="b-nfd">0</span></button>
   </div>
   <div id="out"><div class="msg">Carregando dados…</div></div>
 </div>
@@ -368,7 +371,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=custoEntrega(p,cfg);
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.marketplace==='shopee'?p.repasse==null:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261211170000';
+const VERSAO='20261212110000';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 // pega o login sem travar: se o navegador demorar (várias abas abertas), lê direto do login salvo
@@ -397,7 +400,7 @@ function periodo(){
 }
 
 async function carregar(){
-  out.innerHTML='<div class="msg">Carregando dados…</div>';
+  if(tab!=='nfdev') out.innerHTML='<div class="msg">Carregando dados…</div>';
   if(!sb){out.innerHTML='<div class="msg err">Não foi possível carregar a conexão. Recarregue a página.</div>';return;}
   const {data:{session}}=await sb.auth.getSession();
   if(!session){out.innerHTML='<div class="msg err">Faça login no Blue Jay para ver esta aba.</div>';return;}
@@ -640,7 +643,91 @@ function compensacoes(){
   const kwEl=$('#cp-kw'); kwEl.addEventListener('input',e=>{compF.kw=e.target.value;clearTimeout(window._cpT);window._cpT=setTimeout(()=>{compensacoes();const k=$('#cp-kw');if(k){k.focus();k.setSelectionRange(k.value.length,k.value.length);}},250);});
   $('#cp-rel').addEventListener('click',()=>{comp=null;compensacoes();carregarComp(true);});
 }
-function desenhar(soBadges){desenhar0(soBadges);if(!soBadges)painelShopee();}
+// ---------- NF de devolução: pedidos cancelados (ML e Shopee) que já tinham nota fiscal.
+// O sistema só lembra; a nota é emitida por fora e a pessoa marca "Emitido" aqui.
+const NFD_API='https://hanrfddtnqsveyxzqblx.supabase.co/functions/v1/nf-dev';
+let nfd=null, nfdErro='', nfdCarregando=false, nfdF={st:'pend',mp:'todos',mom:'todos',loja:'todas',kw:''}, nfdSel=new Set();
+const NFD_MOM={antes:['Antes de sair','warn','Cancelado depois da nota/etiqueta, antes de postar'],caminho:['No caminho','warn','Cancelado depois de postado, antes de entregar'],entregue:['Depois de entregue','bad','Entregue e cancelado por reclamação (devolução)']};
+function nfdAvisarPai(){ try{ parent.postMessage({bjNfd:nfd?nfd.filter(r=>!r.emitido_em).length:null},'*'); }catch(_){ } }
+function nfdBadge(){ const b=$('#b-nfd'); if(!b||!nfd) return; const n=nfd.filter(r=>!r.emitido_em).length; b.textContent=n; b.className='badge'+(n?'':' z'); nfdAvisarPai(); }
+async function carregarNfd(forcar){
+  if(nfdCarregando||(nfd&&!forcar)) return; nfdCarregando=true; nfdErro='';
+  try{const tk=await tokenBJ(); const r=await fetch(NFD_API+'?dias=90',{headers:{Authorization:'Bearer '+tk}}); const j=await r.json().catch(()=>({})); if(!r.ok||!j.ok) throw new Error(j.erro||('Erro '+r.status)); nfd=j.lista||[];}
+  catch(e){nfdErro=e.message;} finally{nfdCarregando=false;}
+  nfdBadge(); if(tab==='nfdev') nfdev();
+}
+async function nfdMarcar(itens,emitido){
+  const porMp={}; itens.forEach(r=>{(porMp[r.marketplace]=porMp[r.marketplace]||[]).push(r.codigo);});
+  const tk=await tokenBJ();
+  for(const [mp,codigos] of Object.entries(porMp)){
+    const r=await fetch(NFD_API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tk},body:JSON.stringify({marketplace:mp,codigos,emitido})});
+    const j=await r.json().catch(()=>({})); if(!r.ok||!j.ok) throw new Error(j.erro||('Erro '+r.status));
+    itens.filter(x=>x.marketplace===mp).forEach(x=>{x.emitido_em=emitido?j.emitido_em:null;x.emitido_por=emitido?j.emitido_por:null;});
+  }
+  nfdSel.clear(); nfdBadge(); nfdev();
+}
+function nfdev(){
+  if(!nfd){ out.innerHTML=nfdErro?`<div class="msg err">${esc(nfdErro)}</div>`:'<div class="msg">Carregando NFs de devolução…</div>'; carregarNfd(); return; }
+  const kw=semAcento(nfdF.kw.trim()), ds=s=>s?new Date(s).toLocaleDateString('pt-BR'):'—';
+  const pend=nfd.filter(r=>!r.emitido_em), emit=nfd.filter(r=>r.emitido_em);
+  const base=(nfdF.st==='pend'?pend:emit).filter(r=>(nfdF.mp==='todos'||r.marketplace===nfdF.mp)&&(nfdF.mom==='todos'||(nfdF.mom==='entregue'?r.momento==='entregue':r.momento!=='entregue'))&&(nfdF.loja==='todas'||r.loja===nfdF.loja));
+  const l=base.filter(r=>!kw||semAcento([r.codigo,(r.pedidos||[]).join(' '),r.loja,...(r.itens||[]).map(i=>i.titulo+' '+i.sku)].join(' ')).includes(kw))
+    .sort((a,b)=>nfdF.st==='pend'?String(b.cancelado_em).localeCompare(String(a.cancelado_em)):String(b.emitido_em).localeCompare(String(a.emitido_em)));
+  [...nfdSel].forEach(k=>{if(!l.some(r=>r.marketplace+'|'+r.codigo===k)) nfdSel.delete(k);});
+  const lojas=[...new Set(nfd.map(r=>r.loja).filter(Boolean))].sort();
+  const segBtns=(id,itens,atual)=>`<div class="seg" id="${id}" style="display:inline-flex">${itens.map(([k,t])=>`<button data-k="${esc(k)}" class="${atual===k?'on':''}">${t}</button>`).join('')}</div>`;
+  const nMl=pend.filter(r=>r.marketplace==='ml').length, nSp=pend.length-nMl, nEnt=pend.filter(r=>r.momento==='entregue').length;
+  const prod=r=>{const it=(r.itens||[]);const i0=it[0]||{};return `${esc(i0.titulo||'—')}${it.length>1?` <span class="pill">+${it.length-1} item(ns)</span>`:''}${i0.sku?`<br><small class="sync">SKU ${esc(i0.sku)}${i0.qtd>1?' · '+i0.qtd+' un':''}</small>`:''}`;};
+  out.innerHTML=`
+  <div class="kpis">
+    <div class="k main ${pend.length?'neg':'pos'}"><span>NFs de devolução pendentes</span><b class="num">${int(pend.length)}</b><small>${pend.length?'pedidos cancelados que já tinham nota':'nada pendente 👍'}</small></div>
+    <div class="k"><span>Mercado Livre</span><b class="num">${int(nMl)}</b><small>pendentes</small></div>
+    <div class="k"><span>Shopee</span><b class="num">${int(nSp)}</b><small>pendentes</small></div>
+    <div class="k"><span>Depois de entregue</span><b class="num">${int(nEnt)}</b><small>cancelados por reclamação</small></div>
+  </div>
+  <div class="panel">
+    <h2>NF de devolução<small>pedidos cancelados que já tinham nota fiscal · emita a nota de devolução e clique em “✔ Emitido” para sair da lista</small></h2>
+    <div class="bar" style="margin-bottom:12px">
+      ${segBtns('nf-st',[['pend',`Pendentes (${pend.length})`],['emit',`Já emitidas (${emit.length})`]],nfdF.st)}
+      ${segBtns('nf-mp',[['todos','ML e Shopee'],['ml','Mercado Livre'],['shopee','Shopee']],nfdF.mp)}
+      ${segBtns('nf-mom',[['todos','Todos'],['antes','Antes de entregar'],['entregue','Depois de entregue']],nfdF.mom)}
+      ${lojas.length>1?`<select id="nf-loja" class="btn" style="min-height:40px"><option value="todas">Todas as lojas</option>${lojas.map(x=>`<option ${nfdF.loja===x?'selected':''}>${esc(x)}</option>`).join('')}</select>`:''}
+      <input id="nf-kw" class="btn" style="min-width:220px;cursor:text" placeholder="Buscar pedido, produto, SKU…" value="${esc(nfdF.kw)}">
+      <button class="btn" id="nf-rel" title="Buscar de novo">↻</button>
+    </div>
+    ${nfdF.st==='pend'&&l.length?`<div class="bar" style="margin-bottom:10px"><label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="nf-all" ${nfdSel.size&&nfdSel.size===l.length?'checked':''}> Selecionar todos</label><button class="btn pri" id="nf-lote" ${nfdSel.size?'':'disabled'}>✔ Marcar ${nfdSel.size||''} selecionado${nfdSel.size===1?'':'s'} como emitido${nfdSel.size===1?'':'s'}</button></div>`:''}
+    ${l.length?`<div style="overflow-x:auto"><table class="tbl"><thead><tr>${nfdF.st==='pend'?'<th></th>':''}<th>Cancelado em</th><th>Loja</th><th>Pedido</th><th>Produto</th><th>Quando cancelou</th><th class="r">Valor</th><th></th></tr></thead><tbody>
+    ${l.map(r=>{const k=r.marketplace+'|'+r.codigo, m=NFD_MOM[r.momento]||['—','',''];return `<tr>
+      ${nfdF.st==='pend'?`<td data-l="Sel."><input type="checkbox" class="nf-ck" data-k="${esc(k)}" ${nfdSel.has(k)?'checked':''}></td>`:''}
+      <td data-l="Cancelado em" class="num">${ds(r.cancelado_em)}<br><small class="sync">venda ${ds(r.data_pedido)}</small></td>
+      <td data-l="Loja"><span class="pill ${r.marketplace==='ml'?'warn':'bad'}" style="${r.marketplace==='ml'?'background:var(--ml);color:#333':'background:#ee4d2d;color:#fff'}">${r.marketplace==='ml'?'ML':'Shopee'}</span> <span class="loja">${esc(r.loja||'—')}</span></td>
+      <td data-l="Pedido" class="num"><a href="${urlVenda(r.codigo)}" target="_blank" rel="noopener">${esc(r.codigo)}</a>${(r.pedidos||[]).length>1||((r.pedidos||[])[0]&&r.pedidos[0]!==r.codigo)?`<br><small class="sync">pedido${r.pedidos.length>1?'s':''} ${r.pedidos.map(esc).join(', ')}</small>`:''}</td>
+      <td data-l="Produto" class="full">${prod(r)}</td>
+      <td data-l="Quando"><span class="pill ${m[1]}" title="${esc(m[2])}">${m[0]}</span></td>
+      <td data-l="Valor" class="r num">${brl(r.total)}</td>
+      <td data-l="">${r.emitido_em?`<small class="sync">emitida ${dt(r.emitido_em)}${r.emitido_por?'<br>por '+esc(r.emitido_por):''}</small><br><button class="btn nf-un" data-k="${esc(k)}" style="min-height:30px;padding:2px 10px;font-size:13px">↩ Desfazer</button>`:`<button class="btn pri nf-ok" data-k="${esc(k)}" style="min-height:34px;padding:4px 12px;white-space:nowrap">✔ Emitido</button>`}</td></tr>`;}).join('')}
+    </tbody></table></div>`
+    :`<div class="msg">${nfdF.st==='pend'?(pend.length?'Nenhuma pendência com esses filtros.':'Nenhuma NF de devolução pendente. 👍'):'Nenhuma nota marcada como emitida ainda.'}</div>`}
+    <p class="sync" style="margin:12px 0 0">Entram os pedidos dos últimos 90 dias cancelados <b>depois</b> de já terem nota: no ML, os que passaram da fase “falta nota fiscal”; na Shopee, os que já tinham o envio programado; nos dois, também os bipados, postados ou entregues. Cancelamento antes da nota não aparece. O sistema só lembra — a nota continua sendo emitida onde você emite hoje.</p>
+  </div>`;
+  const acha=k=>nfd.find(r=>r.marketplace+'|'+r.codigo===k);
+  const erro=e=>alert('Não deu certo: '+e.message);
+  out.querySelectorAll('#nf-st button').forEach(b=>b.addEventListener('click',()=>{nfdF.st=b.dataset.k;nfdSel.clear();nfdev();}));
+  out.querySelectorAll('#nf-mp button').forEach(b=>b.addEventListener('click',()=>{nfdF.mp=b.dataset.k;nfdev();}));
+  out.querySelectorAll('#nf-mom button').forEach(b=>b.addEventListener('click',()=>{nfdF.mom=b.dataset.k;nfdev();}));
+  const lj=$('#nf-loja'); if(lj) lj.addEventListener('change',e=>{nfdF.loja=e.target.value;nfdev();});
+  $('#nf-kw').addEventListener('input',e=>{nfdF.kw=e.target.value;clearTimeout(window._nfT);window._nfT=setTimeout(()=>{nfdev();const k=$('#nf-kw');if(k){k.focus();k.setSelectionRange(k.value.length,k.value.length);}},250);});
+  $('#nf-rel').addEventListener('click',()=>{nfd=null;nfdev();carregarNfd(true);});
+  out.querySelectorAll('.nf-ok').forEach(b=>b.addEventListener('click',()=>{b.disabled=true;b.textContent='…';nfdMarcar([acha(b.dataset.k)],true).catch(e=>{erro(e);nfdev();});}));
+  out.querySelectorAll('.nf-un').forEach(b=>b.addEventListener('click',()=>{b.disabled=true;nfdMarcar([acha(b.dataset.k)],false).catch(e=>{erro(e);nfdev();});}));
+  out.querySelectorAll('.nf-ck').forEach(c=>c.addEventListener('change',()=>{c.checked?nfdSel.add(c.dataset.k):nfdSel.delete(c.dataset.k);nfdev();}));
+  const all=$('#nf-all'); if(all) all.addEventListener('change',()=>{nfdSel.clear();if(all.checked) l.forEach(r=>nfdSel.add(r.marketplace+'|'+r.codigo));nfdev();});
+  const lote=$('#nf-lote'); if(lote) lote.addEventListener('click',()=>{const its=[...nfdSel].map(acha).filter(Boolean);if(!its.length)return;if(!confirm(`Marcar ${its.length} pedido(s) como NF de devolução emitida?`))return;lote.disabled=true;lote.textContent='Salvando…';nfdMarcar(its,true).catch(e=>{erro(e);nfdev();});});
+}
+// o Blue Jay pode pedir para abrir esta aba (botão vermelho fixo)
+function abrirNfd(){ const b=document.querySelector('.tab[data-t="nfdev"]'); if(b) b.click(); }
+window.addEventListener('message',e=>{ if(e.data&&e.data.bjAbrir==='nfdev') abrirNfd(); });
+function desenhar(soBadges){if(!soBadges&&tab==='nfdev'){desenhar0(true);nfdev();return;}desenhar0(soBadges);if(!soBadges)painelShopee();}
 function desenhar0(soBadges){
   if(!data) return;
   const peds=filtrar(data.pedidos).filter(p=>!(p.status==='cancelled'&&classeCanc(p)==='interno')), validos=peds.filter(p=>p.status!=='cancelled');
@@ -660,6 +747,7 @@ function desenhar0(soBadges){
   $('#b-dev').textContent=dvAnd; $('#b-dev').className='badge'+(dvAnd?'':' z');
   if(soBadges) return;
   if(tab==='comp'){ compensacoes(); return; }
+  if(tab==='nfdev'){ nfdev(); return; }
   if(tab==='dev'){ devolucoes(); return; }
   if(tab==='geral') geral(peds,validos); else if(tab==='pedidos') pedidos(peds); else if(tab==='entregas') entregas(validos,pend,peds); else if(tab==='cancel') cancelamentos(peds); else if(tab==='repasse') repasse(validos); else if(tab==='lucro') lucro(validos,devolvidasDe(peds)); else atend();
 }
@@ -1148,6 +1236,8 @@ document.addEventListener('visibilitychange',()=>{ if(!document.hidden) checarVe
 setInterval(()=>{ if(!document.hidden && tab!=='pedidos') carregar(); }, 5*60*1000);
 carregar().then(()=>{ if(window._voltarY){ scrollTo(0,window._voltarY); window._voltarY=0; } });
 carregarComp(); setInterval(()=>{ if(!document.hidden) carregarComp(true); }, 30*60*1000);
+carregarNfd(); setInterval(()=>{ if(!document.hidden) carregarNfd(true); }, 10*60*1000);
+try{ if(sessionStorage.getItem('bj_abrir_nfdev')){ sessionStorage.removeItem('bj_abrir_nfdev'); setTimeout(abrirNfd,0); } }catch(_){ }
 // ---- Shopee: conectar a loja (aparece até a loja estar ligada) ----
 const SHOPEE_FN='https://hanrfddtnqsveyxzqblx.supabase.co/functions/v1/shopee';
 function painelShopee(){
