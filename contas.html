@@ -409,24 +409,55 @@ function periodo(){
   return {de,ate};
 }
 
+// guarda a última carga no navegador (IndexedDB) para a aba abrir na hora enquanto busca os dados novos
+const CACHE_DB='bj-contas', CACHE_ST='carga';
+function cacheAbrir(){return new Promise((ok,er)=>{try{const q=indexedDB.open(CACHE_DB,1);q.onupgradeneeded=()=>q.result.createObjectStore(CACHE_ST);q.onsuccess=()=>ok(q.result);q.onerror=()=>er(q.error);}catch(e){er(e);}});}
+async function cacheLer(k){try{const db=await cacheAbrir();return await new Promise(ok=>{const q=db.transaction(CACHE_ST).objectStore(CACHE_ST).get(k);q.onsuccess=()=>ok(q.result||null);q.onerror=()=>ok(null);});}catch(_){return null;}}
+async function cacheGravar(k,v){try{const db=await cacheAbrir();db.transaction(CACHE_ST,'readwrite').objectStore(CACHE_ST).put(v,k);}catch(_){ }}
+let carregando=0;
 async function carregar(){
-  if(tab!=='nfdev') out.innerHTML='<div class="msg">Carregando dados…</div>';
-  if(!sb){out.innerHTML='<div class="msg err">Não foi possível carregar a conexão. Recarregue a página.</div>';return;}
-  const {data:{session}}=await sb.auth.getSession();
-  if(!session){out.innerHTML='<div class="msg err">Faça login no Blue Jay para ver esta aba.</div>';return;}
+  const minha=++carregando;
   const {de,ate}=periodo();
+  const chave='per:'+per;
+  // 1) mostra na hora o que ficou salvo da última vez (mesmo período)
+  // (na atualização automática do mesmo período a tela atual fica como está)
+  const mesmo=dataAll&&dataAll._per===per;
+  const salvo=mesmo?null:await cacheLer(chave);
+  if(minha!==carregando) return;
+  if(salvo&&salvo.txt){ try{ processar(JSON.parse(salvo.txt),de,ate); avisoCarga('Mostrando dados de '+dt(salvo.em)+' · atualizando…'); }catch(_){ } }
+  else if(!mesmo&&tab!=='nfdev') out.innerHTML='<div class="msg">Carregando dados…</div>';
+  if(mesmo) avisoCarga('Atualizando…');
+  if(!sb){out.innerHTML='<div class="msg err">Não foi possível carregar a conexão. Recarregue a página.</div>';return;}
+  // 2) login com limite de tempo (com várias abas abertas o navegador pode não responder)
+  let tk; try{ tk=await tokenBJ(); }catch(e){ if(!salvo&&!mesmo) out.innerHTML='<div class="msg err">Faça login no Blue Jay para ver esta aba.</div>'; else avisoCarga('Sessão expirada — atualize a página (F5)'); return; }
+  // 3) busca os dados novos, com limite de 90 s
+  const ac=new AbortController(), to=setTimeout(()=>ac.abort(),90000);
   try{
-    const r=await fetch(`${API}?de=${encodeURIComponent(de.toISOString())}&ate=${encodeURIComponent(ate.toISOString())}`,{headers:{Authorization:'Bearer '+session.access_token}});
-    const j=await r.json();
-    if(!r.ok){out.innerHTML=`<div class="msg err">${esc(j.erro||'Erro ao carregar')}</div>`;return;}
+    const r=await fetch(`${API}?de=${encodeURIComponent(de.toISOString())}&ate=${encodeURIComponent(ate.toISOString())}`,{signal:ac.signal,headers:{Authorization:'Bearer '+tk}});
+    const txt=await r.text(); let j; try{ j=JSON.parse(txt); }catch(_){ j={}; }
+    if(minha!==carregando) return;
+    if(!r.ok){ if(salvo||mesmo) avisoCarga('Não deu para atualizar: '+(j.erro||'erro '+r.status)); else out.innerHTML=`<div class="msg err">${esc(j.erro||'Erro ao carregar')}</div>`; return; }
+    cacheGravar(chave,{txt,em:new Date().toISOString()});
+    processar(j,de,ate); avisoCarga('');
+  }catch(e){
+    if(minha!==carregando) return;
+    const m=e.name==='AbortError'?'O servidor demorou demais.':'Sem conexão com o servidor.';
+    if(salvo||mesmo) avisoCarga(m+' Mostrando a última carga — clique em “Atualizar”.');
+    else out.innerHTML='<div class="msg err">'+m+' Tente “Atualizar”.</div>';
+  }finally{ clearTimeout(to); }
+}
+// aviso pequeno no topo da aba enquanto mostra dados salvos
+function avisoCarga(t){ let el=document.getElementById('aviso-carga'); if(!t){ if(el) el.remove(); return; } if(!el){ el=document.createElement('div'); el.id='aviso-carga'; el.className='note'; el.style.cssText='margin:0 0 10px'; out.parentNode.insertBefore(el,out); } el.textContent=t; }
+function processar(j,de,ate){
+  {
     // Shopee: venda devolvida e reembolsada inteira (renda = 0) conta como devolução, igual no ML:
     // não é prejuízo da peça — ela volta para você (só vira perda se você marcar defeito/não chegou na aba Devoluções)
     { const dv=new Map(); (j.devolucoes||[]).filter(d=>d.marketplace==='shopee'&&['ACCEPTED','REFUND_PAID'].includes(String(d.dev_status||d.reclamacao_status||'').toUpperCase())).forEach(d=>dv.set(d.pedido_id,d));
       const marca=l=>(l||[]).forEach(p=>{const d=dv.get(p.pedido_id);if(p.marketplace==='shopee'&&d&&p.status!=='cancelled'&&p.repasse!=null&&+p.repasse<=0.01){p.status='cancelled';p._reembolso=true;p.cancelado_em=p.cancelado_em||d.aberta_em||p.envio_entregue_em;p.cancel_codigo=p.cancel_codigo||'Devolução reembolsada';p.cancel_por=p.cancel_por||'buyer';}});
       marca(j.pedidos); marca(j.vendas_dev); }
     j.pedidos=agrupar(j.pedidos); j.acertos=montarAcertos(j.acertos); ocResolvida._s=null; estSp._m=null; j.a_enviar_antigos=agrupar(j.a_enviar_antigos); j.a_liberar=agrupar(j.a_liberar);
-    j.config=j.config||{}; dataAll=j; dataAll._de=de; dataAll._ate=ate; lim=100; aplicarConta(); desenhar();
-  }catch(e){ out.innerHTML='<div class="msg err">Sem conexão com o servidor. Tente “Atualizar”.</div>'; }
+    j.config=j.config||{}; dataAll=j; dataAll._de=de; dataAll._ate=ate; dataAll._per=per; lim=100; aplicarConta(); desenhar();
+  }
 }
 
 // junta os pedidos do mesmo pacote numa venda só, como aparece no Mercado Livre
