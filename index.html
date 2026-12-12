@@ -1893,6 +1893,8 @@ function conferirEntregues(tk, naLista){
   // pacote que pode ter voltado para você e ainda não foi conferido no galpão
   const esperaVolta = function(r){ return (!r.galpao || r.galpao === '—') && r.resolucao !== 'Resolvido'; };
   const cand = DATA.filter(function(r){ return okCod(r) && (['CONTINUAR','PEDINDO EVIDENCIAS'].includes(r.status) || esperaVolta(r)); });
+  // conserto: na aba de entrega o "Devolvido" automático volta a seguir o status do marketplace
+  DATA.forEach(function(r){ if(grupoDe(r) === 'entrega' && r.conferir_dev && r.status === 'DEVOLVIDO' && r.status_manual){ r.status_manual = false; } });
   if(!cand.length) return;
   fetch(OC_ENTREGUES_API, { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:'Bearer '+tk }, body: JSON.stringify({ codigos: cand.map(function(r){ return String(r.codigo).trim(); }) }) })
     .then(function(x){ return x.json(); }).then(function(j){
@@ -1904,7 +1906,8 @@ function conferirEntregues(tk, naLista){
         // consta como entregue DE VOLTA para você: fica "Conferir" no galpão até alguém confirmar que chegou
         const v = esperaVolta(r) && j.devolvidos ? j.devolvidos[c] : null;
         if(v){ r.galpao = 'Conferir'; r.conferir_dev = true; r.devolvido_em = v;
-          if(['CONTINUAR','EM DEVOLUÇÃO','PEDINDO EVIDENCIAS','REEMBOLSO APROVADO'].includes(r.status)){ r.status = 'DEVOLVIDO'; r.status_manual = true; }
+          // na aba de entrega o status continua o da Shopee/ML (fica pendente com a transportadora); em Devoluções vira Devolvido
+          if(grupoDe(r) === 'agencia' && ['CONTINUAR','EM DEVOLUÇÃO','PEDINDO EVIDENCIAS','REEMBOLSO APROVADO'].includes(r.status)){ r.status = 'DEVOLVIDO'; r.status_manual = true; }
           n++; return; }
         if(!['CONTINUAR','PEDINDO EVIDENCIAS'].includes(r.status)) return;
         // entregue ao cliente (só os que já saíram da lista de problemas)
