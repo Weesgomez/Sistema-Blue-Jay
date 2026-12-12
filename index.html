@@ -1001,6 +1001,7 @@ const COMO_META = {
   "Transportadora pagou": { label:"🚚 Transportadora pagou", bg:"#2E9E5B", fg:"#FFFFFF" },
   "Pacote voltou":        { label:"📦 Pacote voltou",        bg:"#2F5597", fg:"#FFFFFF" },
   "Cliente desistiu":     { label:"✅ Cliente desistiu",     bg:"#17A2B8", fg:"#FFFFFF" },
+  "Entregue ao cliente":  { label:"📬 Entregue ao cliente",  bg:"#2E9E5B", fg:"#FFFFFF" },
   "Arquei com prejuízo":  { label:"🔻 Arquei com prejuízo",  bg:"#DA4453", fg:"#FFFFFF" },
 };
 const COMO_ORDER = Object.keys(COMO_META);
@@ -1835,6 +1836,8 @@ function sincronizarContas(){
       const porCod = new Map();
       DATA.concat(EXCLUIDOS).forEach(function(r){ const k = String(r.codigo||'').trim().toUpperCase(); if(k && k !== 'N/D') porCod.set(k, r); });
       let novas = 0, mexeu = false;
+      const naLista = new Set();
+      j.ocorrencias.forEach(function(o){ naLista.add(String(o.codigo||'').toUpperCase()); (o.ids||[]).forEach(function(id){ naLista.add(String(id).toUpperCase()); }); });
       j.ocorrencias.forEach(function(o){
         const k = String(o.codigo||'').toUpperCase(); let r = porCod.get(k);
         if(!r){ (o.ids||[]).some(function(id){ r = porCod.get(String(id).toUpperCase()); return !!r; }); }
@@ -1866,10 +1869,30 @@ function sincronizarContas(){
       });
       ultimaSync = new Date();
       if(mexeu){ renderAll(); scheduleSave(); }
+      conferirEntregues(tk, naLista);
       const el = document.getElementById('saveStatus');
       if(el && novas) el.title = novas + ' ocorrência(s) nova(s) puxada(s) da aba Contas em ' + ultimaSync.toLocaleTimeString('pt-BR');
     });
   }).catch(function(e){ console.warn('Ligação com a aba Contas falhou', e); });
+}
+// pedidos em "Continuar" que sumiram da lista de problemas: se o cliente recebeu, vira Resolvido sozinho
+const OC_ENTREGUES_API = MP_API.replace(/mp-dados.*$/, 'oc-entregues');
+function conferirEntregues(tk, naLista){
+  const cand = DATA.filter(function(r){ const k = String(r.codigo||'').trim().toUpperCase(); return r.status === 'CONTINUAR' && k && k !== 'N/D' && !naLista.has(k); });
+  if(!cand.length) return;
+  fetch(OC_ENTREGUES_API, { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:'Bearer '+tk }, body: JSON.stringify({ codigos: cand.map(function(r){ return String(r.codigo).trim(); }) }) })
+    .then(function(x){ return x.json(); }).then(function(j){
+      if(!j || !j.ok) return;
+      let n = 0;
+      cand.forEach(function(r){
+        const q = j.entregues[String(r.codigo).trim()]; if(!q) return;
+        const dia = new Date(new Date(q).getTime() - 3*3600000).toISOString().slice(0,10);
+        r.status = 'RESOLVIDO'; r.entregue_em = q;
+        aplicarResol(r, 'como', 'Entregue ao cliente', { data: dia });
+        n++;
+      });
+      if(n){ renderAll(); scheduleSave(); const el = document.getElementById('saveStatus'); if(el) el.title = n + ' pedido(s) entregue(s) ao cliente marcado(s) como Resolvido em ' + new Date().toLocaleTimeString('pt-BR'); }
+    }).catch(function(e){ console.warn('Conferir entregues falhou', e); });
 }
 setInterval(puxarOutros, 60000);
 setInterval(sincronizarContas, 10 * 60000);
