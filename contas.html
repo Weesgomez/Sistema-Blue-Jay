@@ -44,9 +44,14 @@ button,input,select{font:inherit;color:inherit}
 .tab.on{color:var(--ink);border-color:var(--ac)}
 .tab[data-t="nfdev"]{color:var(--bad);font-weight:700}
 td[data-l="Quando"] .pill{white-space:normal}
-.nfdt td[data-l="Produto"]{min-width:240px}
-.nfdt td[data-l="Pedido"]{white-space:nowrap}
-.nfdt td[data-l="Loja"]{min-width:120px}
+.nfdt td[data-l="Produto"]{min-width:200px}
+.nfdt td[data-l="Pedido"]{min-width:170px;max-width:240px}
+.nfdt td[data-l="Pedido"]{white-space:normal;overflow-wrap:anywhere}
+.nfdt td[data-l="Pedido"] small{white-space:normal;display:inline-block;line-height:1.35}
+.nfdt td[data-l="Pedido"] a,.nfdt .nfv b{white-space:nowrap}
+.nfdt td[data-l="Loja"]{min-width:110px;max-width:150px}
+.nfdt td[data-l="Valor"],.nfdt td[data-l="Cancelado em"]{white-space:nowrap}
+.nfdt td,.nfdt th{padding-left:8px;padding-right:8px}
 .nfv{margin-top:6px;font-size:13px}.nfv b{color:var(--ink)}
 .nf-cp{min-height:26px;padding:2px 8px;font-size:12px;margin-top:4px}
 .badge{display:inline-block;min-width:20px;padding:0 6px;margin-left:6px;border-radius:99px;background:var(--bad);color:#fff;font-size:12px;font-weight:700;text-align:center}
@@ -376,7 +381,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=custoEntrega(p,cfg);
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.marketplace==='shopee'?p.repasse==null:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261212114500';
+const VERSAO='20261212120000';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 // pega o login sem travar: se o navegador demorar (várias abas abertas), lê direto do login salvo
