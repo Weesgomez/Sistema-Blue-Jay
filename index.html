@@ -1321,6 +1321,8 @@ function buildSelectedReport(){
   doc.setTextColor(20,20,20);
 
   const head = [['Loja','Código','Rastreamento','Status','Motivo','Descrição','Data','Frete','Vlr. produto','Vlr. total','Canal','Resolução']];
+  // valor em reais com espaço comum (o espaço especial do navegador faz o PDF quebrar o número no meio)
+  const brlPdf = v => 'R$ ' + Number(v).toLocaleString('pt-BR',{minimumFractionDigits:2, maximumFractionDigits:2}).replace(/\u00a0/g,' ');
   const body = rows.map(r => [
     LOJA_META[r.loja] ? LOJA_META[r.loja].label : r.loja,
     r.codigo,
@@ -1329,15 +1331,15 @@ function buildSelectedReport(){
     MOTIVO_META[r.motivo] ? MOTIVO_META[r.motivo].label : r.motivo,
     r.motivo_descricao || '—',
     fmtDate(r.data),
-    r.frete==null ? 'N/D' : fmtBRLplain(r.frete),
-    r.valor_produto==null ? 'N/D' : fmtBRLplain(r.valor_produto),
-    r.valor_total==null ? 'N/D' : fmtBRLplain(r.valor_total),
+    r.frete==null ? 'N/D' : brlPdf(r.frete),
+    r.valor_produto==null ? 'N/D' : brlPdf(r.valor_produto),
+    r.valor_total==null ? 'N/D' : brlPdf(r.valor_total),
     r.canal,
     RESOL_META[r.resolucao] ? RESOL_META[r.resolucao].label : r.resolucao
   ]);
 
   const totalSelecionado = rows.reduce((s,r)=> s + (r.valor_total||0), 0);
-  const footRow = ['TOTAL','','','','','','','','','', '', fmtBRLplain(totalSelecionado)];
+  const footRow = ['TOTAL','','','','','','','','', brlPdf(totalSelecionado), '', ''];
 
   doc.autoTable({
     startY: y + 6,
@@ -1349,14 +1351,19 @@ function buildSelectedReport(){
     headStyles: {fillColor:[23,29,46], textColor:[255,255,255], fontStyle:'bold'},
     footStyles: {fillColor:[225,227,232], textColor:[20,20,20], fontStyle:'bold'},
     alternateRowStyles: {fillColor:[245,246,248]},
+    // larguras fixas: código, rastreio, data e valores numa linha só; a descrição usa o espaço que sobra
     columnStyles: {
-      7:{halign:'right'}, 8:{halign:'right'}, 9:{halign:'right', fontStyle:'bold'}
-    }
+      0:{cellWidth:44}, 1:{cellWidth:84}, 2:{cellWidth:86}, 3:{cellWidth:58}, 4:{cellWidth:46},
+      6:{cellWidth:50, halign:'center'},
+      7:{cellWidth:44, halign:'right', overflow:'visible'}, 8:{cellWidth:54, halign:'right', overflow:'visible'}, 9:{cellWidth:58, halign:'right', fontStyle:'bold', overflow:'visible'},
+      10:{cellWidth:48}, 11:{cellWidth:52}
+    },
+    didParseCell: function(d){ if(d.section==='foot' && d.column.index===9){ d.cell.styles.halign='right'; } }
   });
 
   const finalY = doc.lastAutoTable.finalY + 22;
   doc.setFont('helvetica','bold'); doc.setFontSize(12);
-  doc.text('Total selecionado: '+fmtBRLplain(totalSelecionado), marginX, Math.min(finalY, doc.internal.pageSize.getHeight()-30));
+  doc.text('Total selecionado: '+brlPdf(totalSelecionado), marginX, Math.min(finalY, doc.internal.pageSize.getHeight()-30));
 
   doc.save('relatorio-ocorrencias-selecionadas.pdf');
 }
