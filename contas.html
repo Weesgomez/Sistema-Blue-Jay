@@ -43,6 +43,14 @@ button,input,select{font:inherit;color:inherit}
 .tab{flex:none;border:0;background:none;padding:11px 14px;color:var(--soft);cursor:pointer;white-space:nowrap;border-bottom:2px solid transparent;min-height:44px}
 .tab.on{color:var(--ink);border-color:var(--ac)}
 .tab[data-t="nfdev"]{color:var(--bad);font-weight:700}
+/* abas em grupos: só aparece a fileira do grupo escolhido */
+.grupos{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}
+.grupo{border:1px solid var(--line2);background:var(--p);color:var(--soft);border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600;min-height:40px;display:inline-flex;align-items:center;gap:6px}
+.grupo.on{background:var(--p3);color:var(--ink);border-color:var(--ac)}
+.grupo .dot{width:8px;height:8px;border-radius:99px;background:var(--bad);display:none}
+.grupo.alerta .dot{display:inline-block}
+.tabs{flex-wrap:wrap;overflow-x:visible}
+.tab[hidden]{display:none}
 td[data-l="Quando"] .pill{white-space:normal}
 .nfdt td[data-l="Produto"]{min-width:200px}
 .nfdt td[data-l="Pedido"]{min-width:170px;max-width:240px}
@@ -85,6 +93,11 @@ td[data-l="Quando"] .pill{white-space:normal}
       <button data-p="60">60 dias</button>
     </div>
     <span class="sync" id="sync"></span>
+  </div>
+  <div class="grupos" id="grupos">
+    <button class="grupo" data-g="vendas">🛒 Vendas<span class="dot"></span></button>
+    <button class="grupo" data-g="pos">📦 Pós-venda<span class="dot"></span></button>
+    <button class="grupo" data-g="fin">💰 Financeiro<span class="dot"></span></button>
   </div>
   <div class="tabs" role="tablist">
     <button class="tab on" data-t="geral">Visão geral</button>
@@ -382,7 +395,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=custoEntrega(p,cfg);
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.marketplace==='shopee'?p.repasse==null:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261213170000';
+const VERSAO='20261213173000';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 // pega o login sem travar: se o navegador demorar (várias abas abertas), lê direto do login salvo
@@ -803,6 +816,7 @@ function desenhar0(soBadges){
   $('#b-at').textContent=at; $('#b-at').className='badge'+(at?'':' z');
   const dvAnd=(data.devolucoes||[]).map(faseDev).filter(f=>['aguardando','caminho','chegou'].includes(f.k)).length;
   $('#b-dev').textContent=dvAnd; $('#b-dev').className='badge'+(dvAnd?'':' z');
+  try{ mostrarGrupo(); }catch(_){ }
   if(soBadges) return;
   if(tab==='dre'){ dre(); return; }
   $('#mp').style.display=''; $('#conta').hidden=((dataAll&&dataAll.contas)||[]).length<2;
@@ -1524,7 +1538,22 @@ function dreLigarLanc(ym){
 
 document.querySelectorAll('#per button').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('#per button').forEach(x=>x.classList.toggle('on',x===b));per=b.dataset.p;carregar();}));
 document.querySelectorAll('#mp button').forEach(b=>b.addEventListener('click',()=>{if(b.disabled)return;document.querySelectorAll('#mp button').forEach(x=>x.classList.toggle('on',x===b));mp=b.dataset.mp;desenhar();}));
-document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));tab=b.dataset.t;lim=100;
+// grupos de abas: Vendas, Pós-venda e Financeiro
+const GRUPOS={vendas:['geral','pedidos','repasse'],pos:['entregas','cancel','dev','atend','nfdev'],fin:['lucro','dre','comp']};
+const grupoDe=t=>Object.keys(GRUPOS).find(g=>GRUPOS[g].includes(t))||'vendas';
+let grupoSel=null;
+function mostrarGrupo(){
+  const g=grupoSel||grupoDe(tab);
+  document.querySelectorAll('.tab').forEach(b=>b.hidden=!GRUPOS[g].includes(b.dataset.t));
+  document.querySelectorAll('.grupo').forEach(b=>{b.classList.toggle('on',b.dataset.g===g);
+    // bolinha vermelha quando alguma aba do grupo tem alerta (contador vermelho)
+    b.classList.toggle('alerta',GRUPOS[b.dataset.g].some(t=>{const bd=document.querySelector(`.tab[data-t="${t}"] .badge`);return bd&&!bd.classList.contains('z')&&bd.textContent.trim()!=='0';}));});
+}
+document.querySelectorAll('.grupo').forEach(b=>b.addEventListener('click',()=>{const g=b.dataset.g;
+  if(GRUPOS[g].includes(tab)){grupoSel=null;mostrarGrupo();return;}
+  // abre a primeira aba do grupo
+  grupoSel=null; const t=document.querySelector(`.tab[data-t="${GRUPOS[g][0]}"]`); if(t) t.click();}));
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));tab=b.dataset.t;lim=100;grupoSel=null;mostrarGrupo();
   // o DRE é por mês: se estiver em 7/30/60 dias, abre no mês atual
   if(tab==='dre'&&!ehMesPer(per)){per='mes';document.querySelectorAll('#per button').forEach(x=>x.classList.toggle('on',x.dataset.p===per));carregar();return;}
   if(tab!=='dre'&&/^m:/.test(per)){per='mes';document.querySelectorAll('#per button').forEach(x=>x.classList.toggle('on',x.dataset.p===per));carregar();return;}
@@ -1543,7 +1572,9 @@ function salvarEstado(){try{sessionStorage.setItem('contas_estado',JSON.stringif
   document.querySelectorAll('#per button').forEach(x=>x.classList.toggle('on',x.dataset.p===per));
   document.querySelectorAll('#mp button').forEach(x=>x.classList.toggle('on',x.dataset.mp===mp));
   document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t===tab));
+  mostrarGrupo();
   if(e.y) window._voltarY=e.y;})();
+mostrarGrupo();
 ['click','input','change'].forEach(ev=>document.addEventListener(ev,()=>setTimeout(salvarEstado,0)));
 addEventListener('pagehide',salvarEstado);
 // ---- avisa quando publicar versão nova; atualiza sem perder aba e filtros
