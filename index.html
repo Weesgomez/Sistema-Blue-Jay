@@ -1883,6 +1883,10 @@ function marcarGalpao(r, valor){
       .then(function(j){ if(j && j.recebido_por){ r.galpao_por = j.recebido_por; renderTable(); scheduleSave(); } });
   }).catch(function(){});
 }
+function deveReabrir(r, o){
+  return !r.reaberto_reembolso && r.resolucao === 'Resolvido' && ['Cliente desistiu','Entregue ao cliente'].includes(r.como)
+    && o.status === 'REEMBOLSO APROVADO' && o.resolucao !== 'Resolvido' && grupoDe(r) === 'entrega' && !o.recebido_em && r.galpao !== 'Chegou';
+}
 let ultimaSync = null;
 function sincronizarContas(){
   if(!supabaseClient) return;
@@ -1917,6 +1921,8 @@ function sincronizarContas(){
         if(r.frete == null && o.frete != null){ r.frete = o.frete; recomputeValorTotal(DATA.indexOf(r)); mexeu = true; }
         if(!r.codigo_rastreio || r.codigo_rastreio === 'N/D') set('codigo_rastreio', o.codigo_rastreio);
         if(!r.status_manual) set('status', o.status);
+        // fechado como "Cliente desistiu"/"Entregue ao cliente" e depois o marketplace reembolsou: reabre (uma vez) para cobrar a transportadora
+        if(deveReabrir(r, o)){ r.resolucao = 'Não Resolvido'; r.como = '—'; r.resolvido_em = null; r.resol_manual = false; r.status = o.status; r.status_manual = false; r.reaberto_reembolso = true; mexeu = true; }
         if(!r.resol_manual) set('resolucao', o.resolucao);
         // o marketplace encerrou o caso: sai de "Continuar"/"Pedindo evidências" mesmo se o status foi escolhido na mão
         if(['CONTINUAR','PEDINDO EVIDENCIAS'].includes(r.status) && ['RESOLVIDO','DEVOLVIDO'].includes(o.status)){ r.status = o.status; mexeu = true; if(o.resolucao === 'Resolvido' && r.resolucao !== 'Resolvido'){ aplicarResol(r, 'resolucao', 'Resolvido'); } }
