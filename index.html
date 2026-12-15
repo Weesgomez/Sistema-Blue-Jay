@@ -196,6 +196,8 @@
   .rk-l{display:grid; grid-template-columns:34px minmax(80px,130px) 1fr 74px 96px; gap:10px; align-items:center; padding:10px 4px; border-top:1px solid var(--line); font-size:13px;}
   .rk-l b{overflow-wrap:anywhere;} .rk-l .n{color:var(--ink-soft); font-weight:700;} .rk-l .d{text-align:right; white-space:nowrap;}
   .rk-barra{height:8px; border-radius:99px; background:var(--panel-3); overflow:hidden;} .rk-barra i{display:block; height:100%; background:var(--accent); border-radius:99px;}
+  .sub-abas #rk-olho{margin-left:auto;}
+  .sem-num .rk-l{grid-template-columns:34px 1fr;}
   .rk-fim{color:var(--ink-mute); font-size:12px; margin-top:12px;}
   @media (max-width:560px){
     .rk-podio{grid-template-columns:1fr; gap:9px;} .rk-p{order:0!important; padding:14px 10px;}
@@ -463,6 +465,7 @@
   <div class="sub-abas" id="sub-abas">
     <button type="button" data-v="lanc" aria-pressed="true">📋 Lançamentos</button>
     <button type="button" data-v="rank" aria-pressed="false">🏆 Ranking de vendedores</button>
+    <button type="button" id="rk-olho" hidden></button>
   </div>
   <div id="vista-rank" hidden>
     <div class="card">
@@ -7441,6 +7444,9 @@ updateFloatingScrollbar();
   // ---------- Ranking de vendedores (mensal e geral) ----------
   // Ordena pelas peças líquidas (vendidas − devolvidas); empate: maior valor.
   var rankMes = null;
+  // Olho: tira da tela peças, valores, barras e totais (não só borra), para mostrar o ranking a outras pessoas.
+  var LS_RK = 'ddtf_ranking_sem_numeros', rkSemNum = false;
+  try{ rkSemNum = localStorage.getItem(LS_RK) === '1'; }catch(e){}
   function calcRanking(quinzenas){
     return PEOPLE.map(function(p){
       var o = {nome:p.name, pecas:0, valor:0};
@@ -7456,16 +7462,20 @@ updateFloatingScrollbar();
     l.forEach(function(o){ total += o.pecas; valor += o.valor; });
     var h = '<div class="rk-podio">'+l.slice(0,3).map(function(o,i){
       return '<div class="rk-p rk-p'+(i+1)+'"><div class="rk-med" aria-hidden="true">'+['🥇','🥈','🥉'][i]+'</div><div class="rk-lugar">'+(i+1)+'º lugar</div>'+
-        '<div class="rk-nome">'+o.nome+'</div><div class="rk-qtd">'+o.pecas+' <small>'+(o.pecas===1?'peça':'peças')+'</small></div>'+
-        '<div class="rk-val"><span class="money">'+money(o.valor)+'</span></div></div>';
+        '<div class="rk-nome">'+o.nome+'</div>'+(rkSemNum ? '' : '<div class="rk-qtd">'+o.pecas+' <small>'+(o.pecas===1?'peça':'peças')+'</small></div>'+
+        '<div class="rk-val"><span class="money">'+money(o.valor)+'</span></div>')+'</div>';
     }).join('')+'</div>';
     h += l.slice(3).map(function(o,i){
-      return '<div class="rk-l"><span class="n">'+(i+4)+'º</span><b>'+o.nome+'</b><span class="rk-barra"><i style="width:'+Math.max(2,o.pecas/l[0].pecas*100).toFixed(1)+'%"></i></span>'+
-        '<span class="d">'+pc(o.pecas)+'</span><span class="d money">'+money(o.valor)+'</span></div>';
+      return '<div class="rk-l"><span class="n">'+(i+4)+'º</span><b>'+o.nome+'</b>'+(rkSemNum ? '' : '<span class="rk-barra"><i style="width:'+Math.max(2,o.pecas/l[0].pecas*100).toFixed(1)+'%"></i></span>'+
+        '<span class="d">'+pc(o.pecas)+'</span><span class="d money">'+money(o.valor)+'</span>')+'</div>';
     }).join('');
+    if(rkSemNum) return h;
     return h+'<div class="rk-fim">Total: '+pc(total)+' · <span class="money">'+money(valor)+'</span>'+(zero.length ? ' · Sem vendas: '+zero.join(', ') : '')+'</div>';
   }
   function renderRanking(){
+    var olho = document.getElementById('rk-olho');
+    olho.textContent = rkSemNum ? '👁️ Mostrar números' : '🙈 Esconder números';
+    document.getElementById('vista-rank').classList.toggle('sem-num', rkSemNum);
     var meses = [];
     state.quinzenas.forEach(function(q){ var m = q.startDate.slice(0,7); if(meses.indexOf(m)<0) meses.push(m); });
     meses.sort().reverse();
@@ -7483,12 +7493,18 @@ updateFloatingScrollbar();
     document.getElementById('rk-geral-sub').textContent = 'Soma de tudo, de '+nomeMes(meses[meses.length-1])+' até '+nomeMes(meses[0])+'.';
     document.getElementById('rk-geral').innerHTML = rankingHTML(state.quinzenas);
   }
+  document.getElementById('rk-olho').addEventListener('click', function(){
+    rkSemNum = !rkSemNum;
+    try{ localStorage.setItem(LS_RK, rkSemNum ? '1' : '0'); }catch(e){}
+    renderRanking();
+  });
   document.getElementById('sub-abas').addEventListener('click', function(ev){
-    var b = ev.target.closest('button'); if(!b) return;
+    var b = ev.target.closest('button[data-v]'); if(!b) return;
     var rank = b.getAttribute('data-v')==='rank';
-    document.querySelectorAll('#sub-abas button').forEach(function(x){ x.setAttribute('aria-pressed', x===b ? 'true' : 'false'); });
+    document.querySelectorAll('#sub-abas button[data-v]').forEach(function(x){ x.setAttribute('aria-pressed', x===b ? 'true' : 'false'); });
     document.getElementById('vista-rank').hidden = !rank;
     document.getElementById('vista-lanc').hidden = rank;
+    document.getElementById('rk-olho').hidden = !rank;
   });
 
   // ---------- Salvar / exportar / importar ----------
