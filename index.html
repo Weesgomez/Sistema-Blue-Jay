@@ -6783,9 +6783,9 @@ updateFloatingScrollbar();
     {id:'beico',     name:'BEIÇO',      type:'simples', price:27, defaultStatus:'PAGO'},
     {id:'kimberly',  name:'KIMBERLY',   type:'simples', price:27, defaultStatus:'NÃO PAGO'},
     {id:'gra',       name:'GRA',        type:'simples', price:22, defaultStatus:'NÃO PAGO'},
-    {id:'pablo',     name:'PABLO',      type:'simples', price:27, defaultStatus:'NÃO PAGO'},
-    {id:'deverson',  name:'DEVERSON',   type:'simples', price:27, defaultStatus:'NÃO PAGO'},
-    {id:'fabricio',  name:'FABRICIO',   type:'simples', price:27, defaultStatus:'NÃO PAGO'}
+    {id:'pablo',     name:'PABLO',      type:'simples', price:15, promoQtd:10, price2:25, defaultStatus:'NÃO PAGO'},
+    {id:'deverson',  name:'DEVERSON',   type:'simples', price:15, promoQtd:10, price2:25, defaultStatus:'NÃO PAGO'},
+    {id:'fabricio',  name:'FABRICIO',   type:'simples', price:15, promoQtd:10, price2:22, defaultStatus:'NÃO PAGO'}
   ];
 
   // Produtos que todo mundo pode ter. Os campos de quantidade/devolução/preço de "Camiseta"
@@ -6796,6 +6796,9 @@ updateFloatingScrollbar();
     var cam = p.type==='duplo'
       ? {key:'cam', label:'Camiseta', q:'qc', dev:'devc', price:'a', def:p.priceA}
       : {key:'cam', label:'Camiseta', q:'q',  dev:'dev',  price:'v', def:p.price};
+    // Preço em duas etapas (só camiseta): as primeiras promoQtd peças desde o começo saem pelo
+    // preço "v"; da seguinte em diante, pelo "v2". A contagem atravessa as quinzenas.
+    if(p.promoQtd){ cam.promoQtd = p.promoQtd; cam.price2 = 'v2'; cam.def2 = p.price2; }
     return [
       cam,
       {key:'blu', label:'Blusa',  q:'qb', dev:'devb', price:'b', def:(p.type==='duplo' ? p.priceB : BLUSA_PRICE)},
@@ -6819,7 +6822,7 @@ updateFloatingScrollbar();
   }
   function defaultPersonPrices(p){
     var o = {};
-    personItems(p).forEach(function(it){ o[it.price] = it.def; });
+    personItems(p).forEach(function(it){ o[it.price] = it.def; if(it.price2) o[it.price2] = it.def2; });
     return o;
   }
 
@@ -6938,6 +6941,7 @@ updateFloatingScrollbar();
         if(!q.prices[p.id]) q.prices[p.id] = {};
         personItems(p).forEach(function(it){
           if(typeof q.prices[p.id][it.price] !== 'number') q.prices[p.id][it.price] = it.def;
+          if(it.price2 && typeof q.prices[p.id][it.price2] !== 'number') q.prices[p.id][it.price2] = it.def2;
         });
         if(!q.status[p.id]) q.status[p.id] = 'PAGO';
       });
@@ -6966,9 +6970,32 @@ updateFloatingScrollbar();
 
   // ---------- Fórmulas (idênticas às da última quinzena da planilha) ----------
   // Calcula um dia de uma pessoa: por produto, saldo bruto (qtd × preço) e líquido ((qtd − dev) × preço).
-  function calcDay(p, entry, prices){
+  // Valor das camisetas da posição "de" até "ate" na contagem do cliente (preço em duas etapas).
+  function valorFaixa(de, ate, limite, pr1, pr2){
+    if(ate < de) return -valorFaixa(ate, de, limite, pr1, pr2);
+    var naPromo = Math.max(0, Math.min(ate, limite) - Math.max(0, Math.min(de, limite)));
+    return naPromo*pr1 + (ate-de-naPromo)*pr2;
+  }
+  // Quantas camisetas (já sem as devolvidas) a pessoa teve antes de uma data, somando todas as quinzenas.
+  function camisetasAntes(p, dateISO){
+    var it = personItems(p)[0], n = 0;
+    state.quinzenas.forEach(function(q){
+      (q.days||[]).forEach(function(d){
+        if(d.date < dateISO){ var e = d.entries[p.id] || {}; n += (Number(e[it.q])||0) - (Number(e[it.dev])||0); }
+      });
+    });
+    return n;
+  }
+
+  function calcDay(p, entry, prices, dateISO){
     var items = personItems(p).map(function(it){
       var qq = Number(entry[it.q])||0, dd = Number(entry[it.dev])||0, pr = Number(prices[it.price])||0;
+      if(it.promoQtd && (qq || dd)){
+        var antes = camisetasAntes(p, dateISO), pr2 = Number(prices[it.price2])||0;
+        return {key:it.key, label:it.label, q:qq, dev:dd, price:pr,
+          saldoBruto:valorFaixa(antes, antes+qq, it.promoQtd, pr, pr2),
+          saldoLiquido:valorFaixa(antes, antes+qq-dd, it.promoQtd, pr, pr2)};
+      }
       return {key:it.key, label:it.label, q:qq, dev:dd, price:pr, saldoBruto:qq*pr, saldoLiquido:(qq-dd)*pr};
     });
     var total = 0;
@@ -6982,7 +7009,7 @@ updateFloatingScrollbar();
     var items = personItems(p).map(function(it){ return {key:it.key, label:it.label, q:0, dev:0, saldoBruto:0, saldoLiquido:0}; });
     var saldoTotal = 0;
     q.days.forEach(function(day){
-      var c = calcDay(p, day.entries[personId] || {}, price);
+      var c = calcDay(p, day.entries[personId] || {}, price, day.date);
       c.items.forEach(function(ci, idx){
         items[idx].q += ci.q; items[idx].dev += ci.dev;
         items[idx].saldoBruto += ci.saldoBruto; items[idx].saldoLiquido += ci.saldoLiquido;
@@ -7152,14 +7179,20 @@ updateFloatingScrollbar();
     var p = getPerson(state.selectedPersonId);
     if(!p) return;
 
-    personItems(p).forEach(function(it){
+    function campoPreco(titulo, campo){
       var lbl = document.createElement('label');
-      lbl.innerHTML = 'Preço '+it.label+'&nbsp;';
+      lbl.innerHTML = titulo+'&nbsp;';
       var inp = document.createElement('input');
-      inp.type='number'; inp.step='0.01'; inp.value = q.prices[p.id][it.price];
-      inp.addEventListener('input', function(){ q.prices[p.id][it.price] = Number(inp.value)||0; renderPersonTable(); renderResumoQuinzena(); renderResumoGeral(); renderKpis(); scheduleSave(); });
+      inp.type='number'; inp.step='0.01'; inp.value = q.prices[p.id][campo];
+      inp.addEventListener('input', function(){ q.prices[p.id][campo] = Number(inp.value)||0; renderPersonTable(); renderResumoQuinzena(); renderResumoGeral(); renderKpis(); scheduleSave(); });
       lbl.appendChild(inp);
       wrap.appendChild(lbl);
+    }
+    personItems(p).forEach(function(it){
+      if(it.promoQtd){
+        campoPreco('Camiseta: '+it.promoQtd+' primeiras', it.price);
+        campoPreco('Depois das '+it.promoQtd, it.price2);
+      } else campoPreco('Preço '+it.label, it.price);
     });
 
     var statusLbl = document.createElement('label');
@@ -7270,7 +7303,7 @@ updateFloatingScrollbar();
       tdDate.innerHTML = fmtDate(day.date) + '<span class="day-abbrev">'+DIAS_ABREV[dow]+'</span>';
       tr.appendChild(tdDate);
 
-      var c = calcDay(p, e, q.prices[p.id]);
+      var c = calcDay(p, e, q.prices[p.id], day.date);
       its.forEach(function(it, idx){
         tr.appendChild(numInput(e, it.q));
         tr.appendChild(moneyCell(c.items[idx].saldoBruto));
@@ -7596,7 +7629,7 @@ updateFloatingScrollbar();
       var e = day.entries[person.id];
       var dow = fromISO(day.date).getDay();
       var dataLabel = fmtDate(day.date) + ' ('+DIAS_ABREV[dow]+')';
-      var c = calcDay(person, e, q.prices[person.id]);
+      var c = calcDay(person, e, q.prices[person.id], day.date);
       var temMovimento = c.items.some(function(i){ return i.q !== 0 || i.dev !== 0; });
       var cols = [dataLabel];
       shown.forEach(function(idx){ cols.push(c.items[idx].q); cols.push(money(c.items[idx].saldoLiquido)); });
