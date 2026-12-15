@@ -528,11 +528,12 @@ async function bipar(raw){
   const {data,error}=await sb.rpc('bipar',{p_codigo:p.codigo,p_plataforma:p.plataforma,p_sender:p.sender||null,p_chave:p.chave||null,p_loja:$('#ativo').value||null,p_modalidade:p.modalidade||null});
   if(error){beep(false);show('dup','Não salvou',p.codigo,null,'Verifique a internet e bipe de novo. ('+error.message+')');return}
   const s=data.saida;
-  if(data.status==='duplicado'){beep(false);camDup(s);show('dup','JÁ BIPADO — não despachar de novo',s.vendedor||s.codigo,s,'Primeira bipagem em '+dataHora(s.saiu_em)+' por '+(s.operador_nome||'—'));return}
-  ultimo=s;beep(true);camAdd(s);
+  if(data.status==='duplicado'){beep(false);camDup(s);show('dup','JÁ BIPADO — não despachar de novo',s.vendedor||s.codigo,s,'Primeira bipagem em '+dataHora(s.saiu_em)+' por '+(s.operador_nome||'—'));return true}
+  ultimo=s;if(!bipJa)beep(true);camAdd(s);
   if(s.vendedor)show('ok','Saída registrada · '+(s.origem||''),s.vendedor,s);
   else{show('warn','Saída registrada · ESCOLHA O VENDEDOR',s.codigo,s,!$('#cam').hidden?'Lendo o remetente pela câmera… mantenha a etiqueta na frente.':'A etiqueta deste pacote não chegou ao sistema (PDF não foi baixado). Escolha o vendedor para continuar.');if(!$('#cam').hidden)lerFoto(s)}
-  carregarHoje();
+  if($('#cam').hidden)carregarHoje();   // com a câmera aberta, a lista do dia atualiza ao fechar
+  return true;
 }
 async function setVend(nome,origem,chave){
   if(!ultimo)return;
@@ -880,37 +881,99 @@ function camDup(s){
 }
 
 /* ---------- câmera ---------- */
-let leitor=null,ultCod='',ultT=0,ocupado=false;
+let leitor=null,ultCod='',ultT=0,ultVisto=0,ultTipo='',ocupado=false,bipJa=false,abrindo=0;
+const codDe=t=>parse(t).codigo;
+const tipoCod=t=>{const p=parse(t);return p.chave?'nf':p.plataforma||'outro'};
+// Leitor do próprio Android/Chrome (BarcodeDetector): lê a imagem inteira e fica só com o que está na mira.
+async function formatosNativos(){
+  if(!('BarcodeDetector' in window))return null;
+  try{const tem=await BarcodeDetector.getSupportedFormats();
+    if(!tem.includes('qr_code')||!tem.includes('code_128'))return null;
+    return ['qr_code','code_128','data_matrix'].filter(x=>tem.includes(x))}catch(e){return null}
+}
+// O vídeo aparece cortado para encher a tela (object-fit:cover): converte o centro do código para a posição na tela.
+function naMira(v,b){
+  const W=v.clientWidth,H=v.clientHeight,k=Math.max(W/v.videoWidth,H/v.videoHeight);
+  const x=(b.x+b.width/2-v.videoWidth/2)*k/W+.5,y=(b.y+b.height/2-v.videoHeight/2)*k/H+.5;
+  return x>.05&&x<.95&&y>.2&&y<.7;
+}
+async function leitorNativo(formatos){
+  const st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}}});
+  const track=st.getVideoTracks()[0],v=document.createElement('video');
+  v.setAttribute('playsinline','');v.muted=true;v.srcObject=st;$('#camReader').replaceChildren(v);
+  const L={isScanning:true,stop:async()=>{L.isScanning=false;st.getTracks().forEach(t=>t.stop())},clear:()=>v.remove(),
+    getRunningTrackCapabilities:()=>track.getCapabilities?track.getCapabilities():{},applyVideoConstraints:c=>track.applyConstraints(c)};
+  try{await v.play()}catch(e){await L.stop();throw e}
+  try{const c=L.getRunningTrackCapabilities();if((c.focusMode||[]).includes('continuous'))await track.applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(e){}
+  const det=new BarcodeDetector({formats:formatos});let cand='',vezes=0,falhas=0;
+  (async()=>{while(L.isScanning){
+    const t0=performance.now();
+    if(v.readyState>=2&&!ocupado){
+      try{
+        const rs=(await det.detect(v)).filter(x=>x.rawValue&&naMira(v,x.boundingBox)).map(x=>({t:x.rawValue,c:codDe(x.rawValue),k:tipoCod(x.rawValue)}));
+        falhas=0;
+        const peso={'Mercado Livre':3,Shopee:3,nf:2,outro:1},pt=x=>peso[x.k]+(x.t[0]==='{'?1:0);rs.sort((p,q)=>pt(q)-pt(p));
+        // se o último lido ainda está na mira, os outros códigos são da mesma etiqueta; só conta outro pacote se for do mesmo tipo
+        let L2=rs;
+        if(ultCod&&rs.some(x=>x.c===ultCod)){ultVisto=ultT=Date.now();L2=rs.filter(x=>x.c!==ultCod&&x.k===ultTipo&&x.k!=='outro')}
+        const c=L2[0];
+        if(c){
+          if(c.t===cand)vezes++;else{cand=c.t;vezes=1}
+          if(vezes>=(c.k==='outro'?3:1)&&L.isScanning)lido(c.t);   // código desconhecido só vale se repetir 3 vezes
+        }
+      }catch(e){if(++falhas===15&&L.isScanning){await L.stop();L.clear();if(leitor===L)reserva();return}}
+    }
+    await new Promise(r=>setTimeout(r,Math.max(15,45-(performance.now()-t0))));
+  }})();
+  return L;
+}
+// Reserva: aparelho sem o leitor próprio usa o leitor antigo, procurando menos formatos.
+async function leitorAntigo(){
+  if(!window.Html5Qrcode)throw new Error('leitor não carregou; verifique a internet');
+  const F=Html5QrcodeSupportedFormats,L=new Html5Qrcode('camReader',{formatsToSupport:[F.QR_CODE,F.CODE_128],useBarCodeDetectorIfSupported:true,verbose:false});
+  await L.start({facingMode:'environment'},{fps:20,qrbox:(w,h)=>({width:Math.floor(w*.84),height:Math.floor(h*.32)}),aspectRatio:window.innerHeight/window.innerWidth,videoConstraints:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080},advanced:[{focusMode:'continuous'}]}},lido,()=>{});
+  return L;
+}
+async function reserva(){try{const v=abrindo,L=await leitorAntigo();if(v!==abrindo){await L.stop();L.clear();return}leitor=L}catch(e){erroCam(e)}}
+function erroCam(e){
+  $('#camRes').className='dup';$('#camRes').innerHTML='<div class="k">Não consegui abrir a câmera</div><div class="big">Permita o acesso à câmera</div><div class="k">No navegador, toque no cadeado ao lado do endereço e libere a câmera. ('+esc(e&&e.message||e)+')</div>';
+}
 async function abrirCam(){
-  if(!window.Html5Qrcode){show('warn','Leitor da câmera não carregou','Verifique a internet e recarregue a página');return}
+  const vez=++abrindo;
   $('#cam').hidden=false;document.body.style.overflow='hidden';
-  somPronto();camSess=[];camRender(false);
-  carregaOCR();
+  somPronto();camSess=[];camRender(false);ultCod='';ultT=ultVisto=0;ocupado=false;
+  setTimeout(()=>{if(vez===abrindo)carregaOCR()},4000);   // leitura do remetente: carrega depois, para a câmera abrir rápido
   $('#camRes').className='';$('#camRes').innerHTML='<div class="k">Aponte para o QR ou o código de barras da etiqueta</div><div class="big">Abrindo câmera…</div>';
-  const F=Html5QrcodeSupportedFormats;
-  leitor=new Html5Qrcode('camReader',{formatsToSupport:[F.QR_CODE,F.CODE_128,F.CODE_39,F.ITF,F.EAN_13,F.DATA_MATRIX],useBarCodeDetectorIfSupported:true,verbose:false});
   try{
-    await leitor.start({facingMode:'environment'},{fps:12,qrbox:(w,h)=>({width:Math.floor(w*.84),height:Math.floor(h*.32)}),aspectRatio:window.innerHeight/window.innerWidth,videoConstraints:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080},advanced:[{focusMode:'continuous'}]}},lido,()=>{});
-    $('#camRes').innerHTML='<div class="k">Aponte para o QR ou o código de barras</div><div class="big">Pronto para bipar</div>';
+    const f=await formatosNativos();if(vez!==abrindo)return;
+    const L=f?await leitorNativo(f):await leitorAntigo();
+    if(vez!==abrindo){try{await L.stop();L.clear()}catch(e){}return}   // fechou enquanto abria
+    leitor=L;
+    if(!camSess.length&&!ultCod)$('#camRes').innerHTML='<div class="k">Aponte para o QR ou o código de barras</div><div class="big">Pronto para bipar</div>';
     try{const cap=leitor.getRunningTrackCapabilities();$('#camLuz').hidden=!cap||!cap.torch}catch(e){}
-  }catch(e){
-    $('#camRes').className='dup';$('#camRes').innerHTML='<div class="k">Não consegui abrir a câmera</div><div class="big">Permita o acesso à câmera</div><div class="k">No navegador, toque no cadeado ao lado do endereço e libere a câmera. ('+esc(e&&e.message||e)+')</div>';
-  }
+  }catch(e){if(vez===abrindo)erroCam(e)}
 }
 async function lido(txt){
-  const n=Date.now();
+  const n=Date.now(),cod=codDe(txt),tipo=tipoCod(txt);
   if(ocupado)return;
-  if(txt===ultCod&&n-ultT<4000)return;   // mesma etiqueta ainda na frente da câmera
-  ultCod=txt;ultT=n;ocupado=true;
+  if(cod===ultCod&&n-ultVisto<2500){ultVisto=n;return}           // mesma etiqueta ainda na frente da câmera
+  if(ultCod&&cod!==ultCod&&n-ultT<1500&&tipo!==ultTipo&&(tipo==='nf'||tipo==='outro'))return;   // outro código da mesma etiqueta (ex.: NF)
+  ultCod=cod;ultTipo=tipo;ocupado=true;
+  const espera=ultimo&&!ultimo.vendedor&&vend.length;            // falta escolher o vendedor do anterior: não toca o bip de "ok"
+  if(!espera){beep(true);bipJa=true}                             // bip na hora da leitura; o som grave continua avisando erro e repetido
   try{navigator.vibrate&&navigator.vibrate(80)}catch(e){}
-  await (fila=fila.then(()=>bipar(txt)).catch(()=>{}));
-  setTimeout(()=>{ocupado=false},900);
+  let ok=false;
+  await (fila=fila.then(async()=>{ok=await bipar(txt)}).catch(()=>{}));
+  bipJa=false;ultT=ultVisto=Date.now();
+  if(!ok)ultCod='';                                              // não registrou: deixa ler a mesma etiqueta de novo
+  setTimeout(()=>{ocupado=false},ok?300:1800);
 }
 async function fecharCam(){
+  abrindo++;
   try{if(leitor){if(leitor.isScanning)await leitor.stop();leitor.clear()}}catch(e){}
   leitor=null;luz=false;$('#camLuz').textContent='🔦 Luz';
   $('#cam').hidden=true;document.body.style.overflow='';
-  camSess=[];camRender(false);
+  camSess=[];camRender(false);carregarHoje();
 }
 let luz=false;
 $('#camLuz').addEventListener('click',async()=>{try{luz=!luz;await leitor.applyVideoConstraints({advanced:[{torch:luz}]});$('#camLuz').textContent=luz?'🔦 Apagar':'🔦 Luz'}catch(e){$('#camLuz').hidden=true}});
