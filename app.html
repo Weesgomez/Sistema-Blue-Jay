@@ -79,6 +79,8 @@ td input,td select{min-height:36px;padding:4px 8px;font-size:15px;border-width:1
 #camBox{flex:0 0 38vh;position:relative;overflow:hidden;background:#000}
 #camReader{position:absolute;inset:0}
 #camReader video{width:100%!important;height:100%!important;object-fit:cover}
+#camReader.reserva{position:absolute!important;inset:auto 0 auto 0;top:45%!important;transform:translateY(-50%)}   /* leitor reserva: centro da leitura = centro da moldura dourada */
+#camReader.reserva #qr-shaded-region{visibility:hidden}
 #camMira{position:absolute;left:7%;right:7%;top:22%;height:46%;border:2px solid rgba(243,215,122,.9);border-radius:12px;box-shadow:0 0 0 9999px rgba(0,0,0,.38);pointer-events:none}
 #camMira::after{content:"";position:absolute;left:4%;right:4%;height:3px;top:10%;background:linear-gradient(90deg,transparent,var(--ouro2),var(--ouro),var(--ouro2),transparent);box-shadow:0 0 12px var(--ouro);animation:camLinha 1.8s ease-in-out infinite alternate}
 @keyframes camLinha{from{top:8%}to{top:88%}}
@@ -897,7 +899,28 @@ function naMira(v,b){
   const x=(b.x+b.width/2-v.videoWidth/2)*k/W+.5,y=(b.y+b.height/2-v.videoHeight/2)*k/H+.5;
   return x>.05&&x<.95&&y>.2&&y<.7;
 }
-async function leitorNativo(formatos){
+// iPhone e aparelhos sem leitor próprio: baixa um leitor equivalente (ZXing), para todos lerem do mesmo jeito.
+let detReserva=null;
+function detectorZX(){
+  return detReserva=detReserva||new Promise((ok,erro)=>{
+    const base='https://cdn.jsdelivr.net/npm/',sc=document.createElement('script');
+    sc.src=base+'barcode-detector@3.2.6/dist/iife/ponyfill.js';sc.onerror=()=>erro(new Error('leitor não carregou'));
+    sc.onload=()=>{const A=window.BarcodeDetectionAPI;
+      A.prepareZXingModule({overrides:{locateFile:(p,d)=>p.endsWith('.wasm')?base+'zxing-wasm@3.1.9/dist/reader/'+p:d+p},fireImmediately:true})
+        .then(()=>ok(new A.BarcodeDetector({formats:['qr_code','code_128','data_matrix']})),erro)};
+    document.head.appendChild(sc);
+  }).catch(e=>{detReserva=null;throw e});
+}
+// Recorta do vídeo só a área da moldura dourada (com folga) e procura o código nela: mais rápido e lê onde a pessoa mira.
+const telaZX=document.createElement('canvas');
+async function detectarZX(det,v){
+  const W=v.clientWidth,H=v.clientHeight,k=Math.max(W/v.videoWidth,H/v.videoHeight),w=W*.96/k,h=H*.6/k;
+  const x=v.videoWidth/2-w/2,y=v.videoHeight/2+(.15-.5)*H/k;
+  telaZX.width=Math.round(w);telaZX.height=Math.round(h);
+  telaZX.getContext('2d',{willReadFrequently:true}).drawImage(v,x,y,w,h,0,0,telaZX.width,telaZX.height);
+  return det.detect(telaZX);
+}
+async function leitorNativo(formatos,zx){
   const st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}}});
   const track=st.getVideoTracks()[0],v=document.createElement('video');
   v.setAttribute('playsinline','');v.muted=true;v.srcObject=st;$('#camReader').replaceChildren(v);
@@ -905,12 +928,12 @@ async function leitorNativo(formatos){
     getRunningTrackCapabilities:()=>track.getCapabilities?track.getCapabilities():{},applyVideoConstraints:c=>track.applyConstraints(c)};
   try{await v.play()}catch(e){await L.stop();throw e}
   try{const c=L.getRunningTrackCapabilities();if((c.focusMode||[]).includes('continuous'))await track.applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(e){}
-  const det=new BarcodeDetector({formats:formatos});let cand='',vezes=0,falhas=0;
+  const det=zx||new BarcodeDetector({formats:formatos});let cand='',vezes=0,falhas=0;
   (async()=>{while(L.isScanning){
     const t0=performance.now();
     if(v.readyState>=2&&!ocupado){
       try{
-        const rs=(await det.detect(v)).filter(x=>x.rawValue&&naMira(v,x.boundingBox)).map(x=>({t:x.rawValue,c:codDe(x.rawValue),k:tipoCod(x.rawValue)}));
+        const rs=(zx?await detectarZX(zx,v):await det.detect(v)).filter(x=>x.rawValue&&(zx||naMira(v,x.boundingBox))).map(x=>({t:x.rawValue,c:codDe(x.rawValue),k:tipoCod(x.rawValue)}));
         falhas=0;
         const peso={'Mercado Livre':3,Shopee:3,nf:2,outro:1},pt=x=>peso[x.k]+(x.t[0]==='{'?1:0);rs.sort((p,q)=>pt(q)-pt(p));
         // se o último lido ainda está na mira, os outros códigos são da mesma etiqueta; só conta outro pacote se for do mesmo tipo
@@ -930,8 +953,9 @@ async function leitorNativo(formatos){
 // Reserva: aparelho sem o leitor próprio usa o leitor antigo, procurando menos formatos.
 async function leitorAntigo(){
   if(!window.Html5Qrcode)throw new Error('leitor não carregou; verifique a internet');
+  $('#camReader').classList.add('reserva');
   const F=Html5QrcodeSupportedFormats,L=new Html5Qrcode('camReader',{formatsToSupport:[F.QR_CODE,F.CODE_128],useBarCodeDetectorIfSupported:true,verbose:false});
-  await L.start({facingMode:'environment'},{fps:20,qrbox:(w,h)=>({width:Math.floor(w*.84),height:Math.floor(h*.32)}),aspectRatio:window.innerHeight/window.innerWidth,videoConstraints:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080},advanced:[{focusMode:'continuous'}]}},lido,()=>{});
+  await L.start({facingMode:'environment'},{fps:20,qrbox:(w,h)=>({width:Math.floor(w*.86),height:Math.floor(Math.min(h,$('#camBox').clientHeight*.5))}),aspectRatio:window.innerHeight/window.innerWidth,videoConstraints:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080},advanced:[{focusMode:'continuous'}]}},lido,()=>{});
   return L;
 }
 async function reserva(){try{const v=abrindo,L=await leitorAntigo();if(v!==abrindo){await L.stop();L.clear();return}leitor=L}catch(e){erroCam(e)}}
@@ -946,7 +970,10 @@ async function abrirCam(){
   $('#camRes').className='';$('#camRes').innerHTML='<div class="k">Aponte para o QR ou o código de barras da etiqueta</div><div class="big">Abrindo câmera…</div>';
   try{
     const f=await formatosNativos();if(vez!==abrindo)return;
-    const L=f?await leitorNativo(f):await leitorAntigo();
+    $('#camReader').classList.remove('reserva');
+    let zx=null;if(!f)try{zx=await Promise.race([detectorZX(),new Promise((_,e)=>setTimeout(()=>e(new Error('demorou')),8000))])}catch(e){}
+    if(vez!==abrindo)return;
+    const L=f||zx?await leitorNativo(f,zx):await leitorAntigo();
     if(vez!==abrindo){try{await L.stop();L.clear()}catch(e){}return}   // fechou enquanto abria
     leitor=L;
     if(!camSess.length&&!ultCod)$('#camRes').innerHTML='<div class="k">Aponte para o QR ou o código de barras</div><div class="big">Pronto para bipar</div>';
@@ -976,6 +1003,7 @@ async function fecharCam(){
   camSess=[];camRender(false);carregarHoje();
 }
 let luz=false;
+formatosNativos().then(f=>{if(!f)detectorZX().catch(()=>{})});   // já deixa o leitor carregado para a câmera abrir rápido
 $('#camLuz').addEventListener('click',async()=>{try{luz=!luz;await leitor.applyVideoConstraints({advanced:[{torch:luz}]});$('#camLuz').textContent=luz?'🔦 Apagar':'🔦 Luz'}catch(e){$('#camLuz').hidden=true}});
 $('#camAbrir').addEventListener('click',abrirCam);
 $('#camFechar').addEventListener('click',fecharCam);
