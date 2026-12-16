@@ -395,7 +395,7 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=custoEntrega(p,cfg);
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.marketplace==='shopee'?p.repasse==null:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261213173000';
+const VERSAO='20261216110500';
 let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 // pega o login sem travar: se o navegador demorar (várias abas abertas), lê direto do login salvo
@@ -475,6 +475,12 @@ function preparar(j){
     { const dv=new Map(); (j.devolucoes||[]).filter(d=>d.marketplace==='shopee'&&['ACCEPTED','REFUND_PAID'].includes(String(d.dev_status||d.reclamacao_status||'').toUpperCase())).forEach(d=>dv.set(d.pedido_id,d));
       const marca=l=>(l||[]).forEach(p=>{const d=dv.get(p.pedido_id);if(p.marketplace==='shopee'&&d&&p.status!=='cancelled'&&p.repasse!=null&&+p.repasse<=0.01){p.status='cancelled';p._reembolso=true;p.cancelado_em=p.cancelado_em||d.aberta_em||p.envio_entregue_em;p.cancel_codigo=p.cancel_codigo||'Devolução reembolsada';p.cancel_por=p.cancel_por||'buyer';}});
       marca(j.pedidos); marca(j.vendas_dev); }
+    // ML: envio cancelado antes de postar = venda cancelada, mesmo que o ML ainda mostre o pedido como "pago" até devolver o dinheiro.
+    // Se o ML liberar o dinheiro para você assim mesmo, volta a contar como venda.
+    const envCanc=p=>p.marketplace==='ml'&&p.status!=='cancelled'&&p.envio_status==='cancelled'&&!p.envio_postado_em&&!p.envio_entregue_em&&!(p.envio_hist||{}).date_shipped&&!(p.repasse_liberado===true&&+p.repasse>0);
+    const idsEC=new Set();
+    [j.pedidos,j.vendas_dev].forEach(l=>(l||[]).forEach(p=>{if(envCanc(p)){idsEC.add(p.pedido_id);p.status='cancelled';p._envioCanc=true;p.cancelado_em=p.cancelado_em||(p.envio_hist||{}).date_cancelled||p.data_pedido;p.cancel_codigo=p.cancel_codigo||'Envio cancelado';}}));
+    j.a_liberar=(j.a_liberar||[]).filter(p=>!idsEC.has(p.pedido_id));
     j.pedidos=agrupar(j.pedidos); j.acertos=montarAcertos(j.acertos); ocResolvida._s=null; estSp._m=null; j.a_enviar_antigos=agrupar(j.a_enviar_antigos); j.a_liberar=agrupar(j.a_liberar);
   }
   return j;
