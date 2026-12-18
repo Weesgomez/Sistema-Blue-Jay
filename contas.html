@@ -848,7 +848,7 @@ function geral(peds,v){
   const semFrete=v.filter(p=>p.frete==null&&p.envio_tipo!=='self_service').length;
   out.innerHTML=`
   <div class="kpis">
-    <div class="k main"><span>Faturamento</span><b class="num">${brl(fat)}</b><small>${int(v.length)} pedidos pagos</small></div>
+    <div class="k main"><span>Faturamento</span><b class="num">${brl(fat)}</b><small>${int(v.length)} ${pg==='feitos'?'pedidos feitos':'pedidos pagos'}</small></div>
     <div class="k pos"><span>Lucro final</span><b class="num">${brl(luc)}</b><small>${faltaC?`⚠ ${int(faltaC)} pedidos sem custo cadastrado`:(fat?Math.round(luc/fat*100)+'% do faturamento':'')}</small></div>
     <div class="k"><span>Ticket médio</span><b class="num">${brl(v.length?fat/v.length:0)}</b><small>${int(un)} peças vendidas</small></div>
     <div class="k neg"><span>Cancelados</span><b class="num">${int(canc)}</b><small>${peds.length?Math.round(canc/peds.length*100):0}% dos pedidos</small></div>
@@ -858,7 +858,7 @@ function geral(peds,v){
     <div class="k"><span>Conversas sem resposta</span><b class="num">${int(convs().filter(c=>c.pend).length)}</b><small>pós-venda, últimos 15 dias</small></div>
   </div>
   <div class="grid2">
-    <div class="panel"><h2>Faturamento por dia<small>pedidos pagos</small></h2><div class="fig"><svg id="ch"></svg></div></div>
+    <div class="panel"><h2>Faturamento por dia<small>${pg==='feitos'?'pedidos feitos':'pedidos pagos'}</small></h2><div class="fig"><svg id="ch"></svg></div></div>
     <div class="panel"><h2>Mais vendidos<small>por peças</small></h2><div class="rows" id="top"></div></div>
   </div>`;
   // ranking por SKU/título
