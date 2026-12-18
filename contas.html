@@ -79,6 +79,10 @@ td[data-l="Quando"] .pill{white-space:normal}
         <button data-mp="ml">Mercado Livre</button>
         <button data-mp="shopee">Shopee</button>
       </div>
+      <div class="seg" id="pg" title="Pedidos pagos: só vendas já pagas pelo cliente. Pedidos feitos: inclui as que ainda aguardam pagamento.">
+        <button data-pg="pagos" class="on">Pedidos pagos</button>
+        <button data-pg="feitos">Pedidos feitos<span id="pgN"></span></button>
+      </div>
       <div class="seg" id="conta" hidden></div>
       <button class="btn" id="reload" title="Buscar os dados mais recentes">↻ Atualizar</button>
     </div>
@@ -358,6 +362,10 @@ function aplicarConta(){
   const f=a=>conta==='todas'?(a||[]):(a||[]).filter(x=>!x.conta_id||x.conta_id===conta);
   data={...dataAll};
   ['pedidos','a_enviar_antigos','sp_pendentes','a_liberar','mensagens','reclamacoes','devolucoes','vendas_dev','anuncios','descontos'].forEach(k=>data[k]=f(dataAll[k]));
+  // Pedidos pagos x feitos: venda que ainda aguarda pagamento do cliente só conta em "Pedidos feitos"; quando o pagamento cai, ela passa a contar sozinha
+  { const semPg=x=>x&&x.status==='payment_required'; const n=(data.pedidos||[]).filter(semPg).length;
+    if(pg==='pagos') ['pedidos','vendas_dev','a_enviar_antigos','sp_pendentes','a_liberar'].forEach(k=>{if(Array.isArray(data[k])) data[k]=data[k].filter(x=>!semPg(x));});
+    const e=document.getElementById('pgN'); if(e) e.textContent=n?` (+${n} sem pgto)`:''; }
   data.acertos=conta==='todas'?(dataAll.acertos||[]):(dataAll.acertos||[]).filter(a=>!a.p.conta_id||a.p.conta_id===conta);
   if(conta!=='todas') data.contas=(dataAll.contas||[]).filter(c=>c.id===conta);
   const box=$('#conta'), cs=dataAll.contas||[];
@@ -370,13 +378,14 @@ function aplicarConta(){
 function estSp(p){
   const m=estSp._m||(estSp._m=(()=>{const ex=new Map(), ct=new Map(), fl=new Map();
     ((dataAll&&dataAll.pedidos)||[]).filter(x=>x.marketplace==='shopee'&&x.repasse!=null&&x.taxa_venda!=null&&+x.total>0).forEach(x=>{
-      const it=x.itens||[]; if(it.length===1){const k=(it[0].sku||it[0].item_id)+'|'+(+it[0].preco||0).toFixed(2)+'|'+(+it[0].qtd||1); if(!ex.has(k)) ex.set(k,{t:+x.taxa_venda,d:+x.desconto_vendedor||0});}
+      const it=x.itens||[]; if(it.length===1){const k=(it[0].sku||it[0].item_id)+'|'+(+it[0].preco||0).toFixed(2)+'|'+(+it[0].qtd||1); const l=ex.get(k)||[]; l.push({t:+x.taxa_venda,d:+x.desconto_vendedor||0}); ex.set(k,l);}
       const c=ct.get(x.conta_id)||{t:0,v:0}; c.t+=+x.taxa_venda; c.v+=+x.total; ct.set(x.conta_id,c);
       if(ehED(x)){const f=fl.get(x.conta_id)||{s:0,n:0}; f.s+=+x.frete_flex||0; f.n++; fl.set(x.conta_id,f);} });
     return {ex,ct,fl};})());
   const tot=+p.total||0, it=p.itens||[];
   let taxa=null, desc=0;
-  if(it.length===1){const e=m.ex.get((it[0].sku||it[0].item_id)+'|'+(+it[0].preco||0).toFixed(2)+'|'+(+it[0].qtd||1)); if(e){taxa=e.t; desc=e.d;}}
+  if(it.length===1){const l=m.ex.get((it[0].sku||it[0].item_id)+'|'+(+it[0].preco||0).toFixed(2)+'|'+(+it[0].qtd||1)); if(l&&l.length){ // a taxa que mais se repete (ignora venda atípica, ex.: comprador pagou frete)
+    const c=new Map(); l.forEach(o=>{const k=o.t.toFixed(2)+'|'+o.d.toFixed(2); c.set(k,(c.get(k)||0)+1);}); let best=null,bn=0; c.forEach((n,k)=>{if(n>bn){bn=n;best=k;}}); const [t,d]=best.split('|'); taxa=+t; desc=+d;}}
   if(taxa==null){const c=m.ct.get(p.conta_id); taxa=c&&c.v?tot*c.t/c.v:tot*0.20;}
   const f=m.fl.get(p.conta_id), flex=ehED(p)?(f&&f.n?f.s/f.n:8):0;
   return Math.round((tot-taxa-desc+flex)*100)/100;
@@ -395,8 +404,8 @@ function contaPedido(p,custoDe){
   const imp=impOn(p.conta_id)?tot*impPct(p.conta_id)/100:0, emb=+cfg.custo_embalagem||0, flex=custoEntrega(p,cfg);
   return {tot,receb,esperado,recebido,cf,dif:cf?-cf.excesso:0,ml:tot-receb,fFlex,cp,imp,emb,flex,lucro:receb-cp-imp-emb-flex,falta,estimado:p.marketplace==='shopee'?p.repasse==null:p.frete==null&&p.envio_tipo!=='self_service',desc:+p.desconto_vendedor||0};
 }
-const VERSAO='20261216110500';
-let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100;
+const VERSAO='20261218151000';
+let sb=null, data=null, dataAll=null, conta='todas', per='30', mp='todos', tab='geral', busca='', lim=100, pg='pagos';
 try{ sb=window.supabase.createClient(AUTH_URL,AUTH_KEY); }catch(e){}
 // pega o login sem travar: se o navegador demorar (várias abas abertas), lê direto do login salvo
 async function tokenBJ(){
@@ -1350,7 +1359,7 @@ function dreMkt(base,emp){
     ['pedidos','devolucoes','vendas_dev','descontos','anuncios'].forEach(k=>data[k]=f(base[k]));
     data.acertos=ids?(base.acertos||[]).filter(a=>!a.p.conta_id||ids.has(a.p.conta_id)):(base.acertos||[]);
     if(ids&&!ids.size) data.pedidos=[],data.acertos=[],data.descontos=[];
-    const peds=(data.pedidos||[]).filter(p=>!(p.status==='cancelled'&&classeCanc(p)==='interno')), v=peds.filter(p=>p.status!=='cancelled');
+    const peds=(data.pedidos||[]).filter(p=>!(p.status==='cancelled'&&classeCanc(p)==='interno')), v=peds.filter(p=>p.status!=='cancelled'&&p.status!=='payment_required');
     const cdf=mapaCustos(), cp=v.map(p=>contaPedido(p,cdf)), cd=devolvidasDe(peds).map(p=>contaDevolucao(p,cdf)), ca=(data.acertos||[]).map(a=>contaAcerto(a,cdf));
     const S=(l,f)=>l.reduce((s,x)=>s+(+x[f]||0),0), all=cp.concat(cd,ca);
     const fat=S(cp,'tot'), tar=fat-S(cp,'receb')-S(cd,'receb'), ress=S(ca,'receb');
@@ -1543,6 +1552,7 @@ function dreLigarLanc(ym){
 }
 
 document.querySelectorAll('#per button').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('#per button').forEach(x=>x.classList.toggle('on',x===b));per=b.dataset.p;carregar();}));
+document.querySelectorAll('#pg button').forEach(b=>b.addEventListener('click',()=>{pg=b.dataset.pg;document.querySelectorAll('#pg button').forEach(x=>x.classList.toggle('on',x===b));try{localStorage.setItem('contas_pg',pg);}catch(_){}lim=100;aplicarConta();desenhar();}));
 document.querySelectorAll('#mp button').forEach(b=>b.addEventListener('click',()=>{if(b.disabled)return;document.querySelectorAll('#mp button').forEach(x=>x.classList.toggle('on',x===b));mp=b.dataset.mp;desenhar();}));
 // grupos de abas: Vendas, Pós-venda e Financeiro
 const GRUPOS={vendas:['geral','pedidos','repasse'],pos:['entregas','cancel','dev','atend','nfdev'],fin:['lucro','dre','comp']};
@@ -1570,6 +1580,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('.cp');if(!
   b.textContent='✓ copiado';b.classList.add('ok');setTimeout(()=>{b.textContent='⧉';b.classList.remove('ok');},1400);},true);
 // ---- guarda aba, período e filtros para voltar no mesmo lugar depois de atualizar
 function salvarEstado(){try{sessionStorage.setItem('contas_estado',JSON.stringify({conta,per,mp,tab,subLuc,cf,pf,mcf,cvis,busca,dreSub,dreEmp,y:scrollY}));}catch(_){}}
+try{const v=localStorage.getItem('contas_pg');if(v==='pagos'||v==='feitos'){pg=v;document.querySelectorAll('#pg button').forEach(x=>x.classList.toggle('on',x.dataset.pg===pg));}}catch(_){}
 (function restaurar(){let e=null;try{e=JSON.parse(sessionStorage.getItem('contas_estado')||'null');}catch(_){}
   if(!e)return; conta=e.conta||conta; per=e.per||per; mp=e.mp||mp; tab=e.tab||tab; subLuc=e.subLuc||subLuc; cvis=e.cvis||cvis; busca=e.busca||''; dreSub=e.dreSub||dreSub; dreEmp=e.dreEmp||dreEmp;
   Object.assign(cf,e.cf||{}); Object.assign(pf,e.pf||{}); Object.assign(mcf,e.mcf||{});
